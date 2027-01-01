@@ -41,6 +41,8 @@ jobs:
         run: git --version
 
       - name: Test
+        # Takes about 5 minutes. A hang then ends with a log instead of holding the machine for hours.
+        timeout-minutes: 20
         shell: bash
         run: ./gradlew test --continue
 
