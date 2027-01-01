@@ -150,6 +150,17 @@ class GitBaselineReaderTest {
         assertInstanceOf(Found.class, reader.read(odd, "HEAD", () -> false));
     }
 
+    /** Git then prints BAD instead of a size. Newer versions do the same for a file a partial clone has not downloaded. */
+    @Test
+    void reportsAnObjectThatIsMissing() throws Exception {
+        String object = git(repository, "rev-parse", "HEAD:orders/src/main/avro/Order.avsc");
+        Path stored = repository.resolve(".git/objects").resolve(object.substring(0, 2)).resolve(object.substring(2));
+        stored.toFile().setWritable(true); // Windows does not delete read-only files.
+        Files.delete(stored);
+        assertEquals(Failure.UNREADABLE, failure(schema, "HEAD"));
+        assertEquals(V1, textAt("v1"));
+    }
+
     @Test
     void changesNothingInTheRepository() throws Exception {
         Files.writeString(schema, V1 + "\n"); // Uncommitted, and with a newer timestamp than the index has.

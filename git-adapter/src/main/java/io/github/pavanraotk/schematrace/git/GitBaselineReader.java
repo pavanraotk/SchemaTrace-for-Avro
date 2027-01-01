@@ -96,6 +96,9 @@ public final class GitBaselineReader {
             if (!parts[0].startsWith("100")) {
                 return new Result.NotFound(Failure.NOT_A_REGULAR_FILE);
             }
+            if (parts[3].equals("BAD")) { // The object is not in this clone.
+                return new Result.NotFound(Failure.UNREADABLE);
+            }
             if (Long.parseLong(parts[3]) > MAX_BYTES) {
                 return new Result.NotFound(Failure.TOO_LARGE);
             }
