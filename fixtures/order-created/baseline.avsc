@@ -1,0 +1,16 @@
+{
+  "type": "record",
+  "name": "OrderCreated",
+  "namespace": "com.example.orders",
+  "fields": [
+    {"name": "orderId", "type": "string"},
+    {"name": "total", "type": {"type": "bytes", "logicalType": "decimal", "precision": 10, "scale": 2}},
+    {"name": "delivery", "type": ["null", {
+      "type": "record",
+      "name": "Delivery",
+      "fields": [
+        {"name": "city", "type": "string"}
+      ]
+    }], "default": null}
+  ]
+}
