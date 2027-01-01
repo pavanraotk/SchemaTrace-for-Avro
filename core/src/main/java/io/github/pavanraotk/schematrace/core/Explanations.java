@@ -12,8 +12,9 @@ final class Explanations {
         Schema reader = incompatibility.getReaderFragment();
         Schema writer = incompatibility.getWriterFragment();
         String cause = switch (incompatibility.getType()) {
-            case READER_FIELD_MISSING_DEFAULT_VALUE -> "Field " + path + " is missing from the " + direction.writer()
-                    + " schema and has no default value in the " + direction.reader() + " schema.";
+            case READER_FIELD_MISSING_DEFAULT_VALUE -> direction == Direction.BACKWARD
+                    ? "The candidate schema adds field " + path + " without a default value."
+                    : "The candidate schema removes field " + path + ", which has no default value in the baseline schema.";
             case TYPE_MISMATCH -> "At " + path + ", the " + direction.reader() + " type " + name(reader)
                     + " cannot read the " + direction.writer() + " type " + name(writer) + ".";
             case MISSING_UNION_BRANCH -> "At " + path + ", the " + direction.reader()

@@ -1,0 +1,8 @@
+{
+  "type": "record",
+  "name": "PaymentSettled",
+  "namespace": "com.example.payments",
+  "fields": [
+    {"name": "paymentId", "type": "string"}
+  ]
+}

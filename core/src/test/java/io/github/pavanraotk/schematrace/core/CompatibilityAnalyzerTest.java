@@ -32,11 +32,12 @@ class CompatibilityAnalyzerTest {
     void explainsAMissingDefaultInBothDirections() {
         Finding backward = only(analyze(record(ID), record(ID, field("currency", STRING))));
         assertEquals("Order.currency", backward.path());
-        assertEquals("Field Order.currency is missing from the baseline schema and has no default value in the candidate schema."
+        assertEquals("The candidate schema adds field Order.currency without a default value."
                 + " A consumer using the candidate schema cannot reliably read records written using the baseline schema.",
                 backward.explanation());
 
         Finding forward = only(analyze(record(ID, field("currency", STRING)), record(ID)));
+        assertTrue(forward.explanation().startsWith("The candidate schema removes field Order.currency, which has no default"));
         assertTrue(forward.explanation().contains("A consumer using the baseline schema"));
     }
 
