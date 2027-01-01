@@ -1,0 +1,9 @@
+{
+  "type": "record",
+  "name": "PaymentSettled",
+  "namespace": "com.example.payments",
+  "fields": [
+    {"name": "paymentId", "type": "string"},
+    {"name": "currency", "type": "string", "default": "NZD"}
+  ]
+}

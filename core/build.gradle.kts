@@ -23,4 +23,7 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    val examples = rootProject.layout.projectDirectory.dir("examples")
+    systemProperty("schematrace.examples", examples.asFile.absolutePath)
+    inputs.dir(examples)
 }

@@ -33,40 +33,75 @@ Four IntelliJ plugins that check Avro compatibility offline were released betwee
 | [Expedia avro-compatibility](https://github.com/ExpediaGroup/avro-compatibility) | A library, last released in 2019. Its main additions, incompatibility types and locations, are now in Avro itself. Not needed | Docs |
 | [SchemaGlow](https://github.com/goutamadwant/schemaglow) | A Python command-line tool, not a plugin. Uses one general rule set for all formats: a removed field is always "breaking" and a new required field only a "warning", which does not match Avro's rules | Docs |
 
+## Policy features (Amendment 01)
+
+Everything here is advertised or documented. **None of it is verified hands-on.**
+
+| Capability | Schema Evolution Guard for Kafka | Protobuf & Avro Schema Guard | Event Schema Evolution Guard | SpecCinch |
+|---|---|---|---|---|
+| Saved project policy | **Yes, Pro**: `evolution.properties` at the scan root sets the mode and baseline | Not advertised; modes are selectable | Partly: `.datadock-policy.json` overrides. Whether it sets the mode is not stated | Partly: `.speccinch.yml` custom rules, not Avro modes |
+| Pass/fail against the policy | **Yes, Pro**: "policy results", optionally failing on warnings | Not stated | Not stated | Commit-time gate, not by Avro mode |
+| Unsaved edits | **No**: "saved" schemas only | Inline diagnostics advertised; not stated for baseline comparison | Live inspection advertised; not stated for baseline comparison | Not stated |
+| Git baseline | Not advertised | `HEAD` only | Not advertised | `HEAD` or base branch |
+| Explanations tied to the policy | Not stated; offers migration guidance (Pro) | Not stated | Not stated | Not stated |
+| Transitive checks | **Yes, Pro**: 2–16 versions, with a matrix of every pair | Not advertised | Yes, by listing | Not advertised |
+| States what history was covered | Not stated | Not applicable | Not stated | Not applicable |
+
+Outside the IDE, the **Confluent Maven plugin** already stores a compatibility level per schema in `pom.xml` and passes or fails the
+build on it, without a registry. It supports the transitive levels (docs, source).
+
 ## Is the proposed workflow already provided?
 
-**Partly, and on paper more than the brief assumed.** Protobuf & Avro Schema Guard advertises most of the core workflow:
-offline, all three modes, and a `HEAD` or file baseline. Whether it does so *adequately* cannot be judged from a listing.
+**In parts, by different plugins, and more than the brief assumed.** Policy validation does not by itself set SchemaTrace apart:
 
-These are **not** differentiators: offline use, backward/forward/full checks, two-file comparison, comparison with `HEAD`,
-or jumping to source.
+- Schema Evolution Guard for Kafka advertises a saved policy, pass/fail and transitive checks using the official engine, but only
+  in its paid tier, for saved files, with no Git baseline advertised.
+- Protobuf & Avro Schema Guard advertises all three modes against `HEAD` or a file, but is paid, uses its own parsers, and mentions
+  no saved policy.
+
+Nor do offline use, two-file comparison or jumping to source.
 
 No reviewed listing advertises this combination:
 
-1. The official Avro engine **and** Git baselines together
-2. Any local branch, tag or commit, with the resolved commit shown
-3. All three verdicts at once, free and open source
-4. An explicit Unknown whenever the answer is incomplete
+1. A saved policy judged against any local Git branch, tag or commit, using the official Avro engine
+2. That verdict updating as you type, before saving
+3. All of it free and open source
+4. Unknown, Not configured and baseline coverage stated explicitly
 5. The real cause inside nullable nested records (see [the spike](feasibility-spike.md#findings-that-change-the-brief))
 
-Items 1 and 2 are the strongest. Items 4 and 5 may exist in the others; only trying them will tell.
+Items 1 and 2 are the strongest, and together they are what a developer needs *before committing*. Items 4 and 5 may exist in the
+others; only trying them will tell.
 
 ## Trial still needed
 
-Use `fixtures/order-created` with **Protobuf & Avro Schema Guard** and **Schema Evolution Guard for Kafka**:
+Try **Protobuf & Avro Schema Guard** and **Schema Evolution Guard for Kafka**, including its Pro features if a trial is offered.
+
+With `fixtures/order-created`:
 
 | Check | Correct result |
 |---|---|
 | Backward / Forward | Fail / Pass |
+| Required policy FORWARD | Passes, with the backward failures still visible |
 | `delivery.postcode`, inside a nullable record | Named as a cause, at candidate line 13 |
 | `currency` | Named as a cause, at candidate line 16 |
-| `total`, decimal scale 2 to 4 | Warned about |
+| `total`, decimal scale 2 to 4 | Warned about, even when the policy passes |
+| Edit the candidate without saving | The result updates, or is marked out of date |
+| Restart the IDE | The policy is remembered |
 | Baseline from a tag or an older commit | Possible without copying files |
 | A field with the key `"type"` written twice | Rejected, not analysed |
 
-If either passes everything, the case for building SchemaTrace is weak.
+With `fixtures/forward-history`, where `v3` is the candidate:
+
+| Check | Correct result |
+|---|---|
+| FORWARD, `v2` to `v3` | Passes |
+| FORWARD, `v1` to `v3` | Fails on `currency` |
+| FORWARD_TRANSITIVE over all three | Fails, naming `v1` |
+
+If either plugin passes everything, the case for building SchemaTrace is weak.
 
 ## Demand is unproven
 
 The four direct competitors total 86 downloads, but the oldest is three weeks old. General Avro tooling is widely used, so
-the audience exists; whether it wants this check inside the IDE is not shown by any of these numbers.
+the audience exists; whether it wants this check inside the IDE is not shown by any of these numbers. The product owner's own experience at a large
+financial institution supports the problem, but is one data point.

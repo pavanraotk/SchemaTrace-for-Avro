@@ -1,0 +1,48 @@
+package io.github.pavanraotk.schematrace.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Optional;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+/** Keeps the answers in examples/README.md true. */
+class ExamplesTest {
+
+    private static final Path PAYMENTS = Path.of(System.getProperty("schematrace.examples"), "payments");
+
+    private static PolicyResult forward(String baseline, String candidate) throws IOException {
+        return PolicyResult.evaluate(Optional.of(CompatibilityPolicy.FORWARD),
+                Schemas.analyze(Files.readString(PAYMENTS.resolve(baseline)), Files.readString(PAYMENTS.resolve(candidate))));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"v1, v2", "v2, v3", "v3, v4"})
+    void everyReleaseFollowedThePolicy(String before, String after) throws IOException {
+        assertEquals(PolicyResult.Verdict.PASS, forward("history/" + before + ".avsc", "history/" + after + ".avsc").verdict());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({
+        "add-merchant-id,     PASS, PASS, PASS, PASS, 0",
+        "remove-reference,    PASS, PASS, PASS, PASS, 0",
+        "remove-currency,     FAIL, FAIL, PASS, PASS, 0",
+        "remove-channel,      PASS, FAIL, FAIL, FAIL, 0",
+        "add-refunded-status, FAIL, FAIL, FAIL, FAIL, 0",
+        "widen-attempt,       FAIL, FAIL, FAIL, FAIL, 0",
+        "rename-amount,       FAIL, FAIL, FAIL, FAIL, 0",
+        "change-amount-scale, PASS, PASS, PASS, PASS, 1"
+    })
+    void proposedChangesHaveTheDocumentedAnswers(String change, PolicyResult.Verdict v1, PolicyResult.Verdict v2,
+            PolicyResult.Verdict v3, PolicyResult.Verdict v4, int warnings) throws IOException {
+        PolicyResult.Verdict[] expected = {v1, v2, v3, v4};
+        for (int i = 0; i < expected.length; i++) {
+            PolicyResult result = forward("history/v" + (i + 1) + ".avsc", "changes/" + change + ".avsc");
+            assertEquals(expected[i], result.verdict(), "against v" + (i + 1));
+            assertEquals(warnings, result.analysis().warnings().size());
+        }
+    }
+}
