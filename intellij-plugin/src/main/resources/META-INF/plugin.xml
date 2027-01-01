@@ -8,17 +8,25 @@
     <ul>
       <li><b>One clear answer:</b> whether the change meets the policy your team requires, from <code>BACKWARD</code> to
           <code>FULL_TRANSITIVE</code>.</li>
-      <li><b>Checked against Git:</b> pick a local branch, tag or commit, or several for transitive policies. Nothing is checked
-          out or downloaded.</li>
+      <li><b>Finds the versions for you:</b> transitive policies check every version of the schema on your main branch and in local
+          Git tags. You can pick branches, tags or commits instead. Nothing is checked out or downloaded.</li>
       <li><b>Explained:</b> which field breaks which readers, with a link to the line.</li>
+      <li><b>Every change labelled</b> as breaking, a semantic risk or harmless to the data.</li>
       <li><b>Risks Avro accepts:</b> changes such as a different decimal scale get a warning even when the policy passes.</li>
       <li><b>Updates as you edit</b>, including changes you have not saved.</li>
     </ul>
-    <p>Works offline. A pass covers only the versions you select. It does not read a Schema Registry or know which versions your
+    <p>Works offline. A pass covers only the versions listed in the result. SchemaTrace does not read a Schema Registry or know which versions your
     consumers use. Open it from <b>View → Tool Windows → SchemaTrace</b>.</p>
     <p><i>Apache Avro is a trademark of the Apache Software Foundation. SchemaTrace is an independent project, not affiliated with
     or endorsed by it.</i></p>
     ]]></description>
+
+    <change-notes><![CDATA[
+    <p><b>0.1.0</b></p>
+    <ul>
+      <li>First release: check an Avro schema change against your team's compatibility policy and its Git history.</li>
+    </ul>
+    ]]></change-notes>
 
     <depends>com.intellij.modules.platform</depends>
 

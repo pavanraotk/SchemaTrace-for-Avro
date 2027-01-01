@@ -57,6 +57,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
@@ -78,6 +79,8 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
     private static final Logger LOG = Logger.getInstance(SchemaTracePanel.class);
     private static final Duration GIT_TIMEOUT = Duration.ofSeconds(10);
     private static final int TYPING_PAUSE_MS = 300;
+    /** More than this would not fit on a line. The table names every version in any case. */
+    private static final int MAX_NAMED_VERSIONS = 6;
 
     private final Project project;
     private final VirtualFile projectFolder;
@@ -88,7 +91,7 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
     private final JBLabel policyNote = plainLabel();
     private final JBLabel comparedWith = new JBLabel("Compare with:");
     private final ComboBox<String> baselineBox = new ComboBox<>();
-    private final JButton versionsButton = new JButton("Choose Versions…");
+    private final JButton versionsButton = new JButton("Change…");
     private final JBLabel candidateLabel = plainLabel();
     private final JBLabel verdictLabel = plainLabel();
     private final JBLabel directionsLabel = plainLabel();
@@ -112,6 +115,7 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
     private Check.Outcome outcome;
     private boolean current;
     private boolean updatingControls;
+    private Object shownDefault;
     private volatile boolean disposed;
 
     SchemaTracePanel(Project project, @Nullable VirtualFile projectFolder) {
@@ -163,14 +167,18 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
         });
         baselineBox.setToolTipText("A local branch, tag or commit. Press Enter after typing one");
         baselineBox.setSelectedItem(settings.single());
+        shownDefault = baselineBox.getEditor().getItem();
         baselineBox.addActionListener(e -> {
             if (!updatingControls && baselineBox.getSelectedItem() instanceof String reference && !reference.isBlank()) {
                 chooseBaseline(reference.trim());
             }
         });
         versionsButton.addActionListener(e -> {
+            boolean found = settings.several().isEmpty();
+            List<String> selected = !found ? settings.several() : outcome == null ? List.of() : outcome.sources().stream()
+                    .filter(source -> source.commit() != null).map(Check.Source::reference).toList();
             VersionsDialog dialog = new VersionsDialog(
-                    project, outcome == null ? List.of() : outcome.references(), settings.several());
+                    project, outcome == null ? List.of() : outcome.references(), selected, found);
             if (dialog.showAndGet()) {
                 chooseVersions(dialog.selected());
             }
@@ -401,6 +409,14 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
             policyBox.setSelectedItem(policy.orElse(null));
             List<String> items = new ArrayList<>(List.of("HEAD"));
             items.addAll(checked.references());
+            if (!transitive && settings.single().isEmpty()) {
+                String used = checked.sources().getFirst().reference();
+                // Show the default, unless the user has started to type another reference.
+                if (Objects.equals(baselineBox.getEditor().getItem(), shownDefault)) {
+                    baselineBox.setSelectedItem(used);
+                    shownDefault = used;
+                }
+            }
             // Leave the field alone while the user may be typing in it or has its list open.
             if (!baselineBox.isPopupVisible() && !items.equals(items(baselineBox))) {
                 Object text = baselineBox.getEditor().getItem();
@@ -412,7 +428,8 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
         }
         baselineBox.setVisible(!transitive);
         versionsButton.setVisible(transitive);
-        comparedWith.setText(transitive ? "Versions to check:" : "Compare with:");
+        comparedWith.setText(!transitive ? "Compare with:" : checked.foundIn() != null
+                ? "Versions: all on " + checked.foundIn() + " and in tags" : "Versions: " + checked.sources().size() + " chosen by you");
         candidateLabel.setText("Checking " + checked.file().getFileName() + " as it is in the editor");
 
         boolean unsaved = policy.isPresent() && !policy.equals(checked.saved());
@@ -440,7 +457,7 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
         String text = switch (result.verdict()) {
             case NOT_CONFIGURED -> "NOT CONFIGURED: choose the policy your team requires";
             case UNKNOWN -> result.versions().isEmpty()
-                    ? policy + "UNKNOWN. Choose the versions to check" : policy + "UNKNOWN";
+                    ? policy + "UNKNOWN. No earlier version was found in Git" : policy + "UNKNOWN";
             default -> policy + Words.of(result.verdict());
         };
         verdictLabel.setText(text + (risks == 0 ? "" : ", with " + risks + (risks == 1 ? " semantic risk" : " semantic risks")));
@@ -465,17 +482,25 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
         if (result.versions().isEmpty()) {
             return "No versions were checked.";
         }
-        String versions = outcome.sources().stream()
-                .map(source -> source.reference() + (source.commit() == null
-                        ? " (not read)" : " (" + Words.shortCommit(source.commit()) + ")"))
-                .collect(Collectors.joining(", "));
+        String versions = outcome.sources().size() > MAX_NAMED_VERSIONS
+                ? "the " + outcome.sources().size() + " versions listed below"
+                : outcome.sources().stream().map(SchemaTracePanel::describe).collect(Collectors.joining(", "));
         // After a commit, HEAD holds the same text. A pass then says nothing about the change the user has in mind.
         String unchanged = outcome.sources().stream()
                 .filter(source -> source.text() != null && source.text().replace("\r\n", "\n").equals(outcome.candidate()))
                 .map(Check.Source::reference)
                 .collect(Collectors.joining(", "));
-        return "Checked only against " + versions + ". Other versions, and any Schema Registry, were not checked."
+        return "Checked only against " + versions + ". " + (outcome.foundIn() == null ? "Other versions"
+                : "Versions not in this file's history on " + outcome.foundIn() + " or in local tags") + ", and any Schema Registry, were not checked."
                 + (unchanged.isEmpty() ? "" : " The schema is identical to " + unchanged + ".");
+    }
+
+    private static String describe(Check.Source source) {
+        if (source.commit() == null) {
+            return source.reference() + " (not read)";
+        }
+        return source.commit().startsWith(source.reference())
+                ? source.reference() : source.reference() + " (" + Words.shortCommit(source.commit()) + ")";
     }
 
     private void showLines() {

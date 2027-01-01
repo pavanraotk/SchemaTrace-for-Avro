@@ -17,15 +17,16 @@ final class BaselineSettings {
         properties = PropertiesComponent.getInstance(project);
     }
 
+    /** Empty until the user picks one: the main branch is used. */
     String single() {
-        return properties.getValue(SINGLE, "HEAD");
+        return properties.getValue(SINGLE, "");
     }
 
     void setSingle(String reference) {
-        properties.setValue(SINGLE, reference, "HEAD");
+        properties.setValue(SINGLE, reference, "");
     }
 
-    /** For transitive policies. Empty until the user selects versions: none are assumed. */
+    /** For transitive policies. Empty unless the user picks versions: they are found in Git. */
     List<String> several() {
         List<String> saved = properties.getList(SEVERAL);
         return saved == null ? List.of() : List.copyOf(saved);

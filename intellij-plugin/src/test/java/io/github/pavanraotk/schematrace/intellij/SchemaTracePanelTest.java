@@ -41,7 +41,7 @@ public class SchemaTracePanelTest extends BasePlatformTestCase {
         repository = FileUtil.createTempDirectory("schematrace", null).toPath().toRealPath();
         Path file = repository.resolve(SCHEMA);
         Files.createDirectories(file.getParent());
-        git("init", "--quiet");
+        git("init", "--quiet", "--initial-branch=main");
         for (String version : List.of("v1", "v2", "v3", "v4")) {
             Files.copy(EXAMPLES.resolve("history/" + version + ".avsc"), file,
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING);
@@ -98,11 +98,7 @@ public class SchemaTracePanelTest extends BasePlatformTestCase {
         type(change("remove-currency").replace("\"scale\": 2", "\"scale\": 4"));
         panel.choosePolicy(CompatibilityPolicy.FORWARD_TRANSITIVE);
         await();
-        assertEquals("No versions selected is not a pass", PolicyResult.Verdict.UNKNOWN, verdict());
-        assertEquals("No versions were checked.", panel.scope());
-
-        panel.chooseVersions(List.of("v4", "v3", "v2", "v1"));
-        await();
+        assertEquals("Found without being chosen", "main", panel.outcome().foundIn());
         assertEquals(PolicyResult.Verdict.FAIL, verdict());
         List<String> rows = new ArrayList<>();
         for (int row = 0; row < panel.table().getRowCount(); row++) {
@@ -114,10 +110,55 @@ public class SchemaTracePanelTest extends BasePlatformTestCase {
             assertTrue(panel.scope(), panel.scope().contains(version));
         }
 
+        panel.chooseVersions(List.of("v4"));
+        await();
+        assertEquals("The user's choice replaces what was found", PolicyResult.Verdict.PASS, verdict());
+        assertNull(panel.outcome().foundIn());
+
         panel.chooseVersions(List.of("v4", "no-such-tag"));
         await();
         assertEquals(PolicyResult.Verdict.UNKNOWN, verdict());
         assertTrue(panel.scope(), panel.scope().contains("no-such-tag (not read)"));
+    }
+
+    public void testASchemaWithNoHistoryIsNotAPass() throws Exception {
+        Path added = Files.copy(repository.resolve(SCHEMA), repository.resolve("New.avsc"));
+        VirtualFile file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(added);
+        FileEditorManager.getInstance(getProject()).openFile(file, true);
+        try {
+            panel.choosePolicy(CompatibilityPolicy.FULL_TRANSITIVE);
+            await();
+            assertEquals(added, panel.outcome().file());
+            assertEquals(PolicyResult.Verdict.UNKNOWN, verdict());
+            assertEquals("No versions were checked.", panel.scope());
+        } finally {
+            FileEditorManager.getInstance(getProject()).closeFile(file);
+        }
+    }
+
+    public void testAShallowCloneCannotPass() throws Exception {
+        git("commit", "--quiet", "--allow-empty", "-m", "later");
+        String head = git("rev-parse", "HEAD~1");
+        for (String tag : List.of("v1", "v2", "v3")) {
+            git("tag", "-d", tag);
+        }
+        Files.writeString(repository.resolve(".git/shallow"), head + "\n");
+        panel.choosePolicy(CompatibilityPolicy.FORWARD_TRANSITIVE);
+        await();
+        assertEquals(PolicyResult.Verdict.UNKNOWN, verdict());
+        assertTrue(panel.scope(), panel.scope().contains("v4 (") && panel.scope().contains("Other versions (not read)"));
+    }
+
+    public void testComparesWithTheMainBranchByDefault() throws Exception {
+        new BaselineSettings(getProject()).setSingle("");
+        git("switch", "--quiet", "-c", "feature");
+        type(change("remove-channel"));
+        FileDocumentManager.getInstance().saveAllDocuments();
+        git("commit", "--quiet", "-am", "Remove the channel");
+        panel.choosePolicy(CompatibilityPolicy.FORWARD);
+        await();
+        assertEquals("main", panel.outcome().sources().getFirst().reference());
+        assertEquals("Committing on a branch must not hide the break", PolicyResult.Verdict.FAIL, verdict());
     }
 
     public void testWarnsAboutADecimalScaleEvenWhenThePolicyPasses() throws Exception {

@@ -8,23 +8,34 @@ import io.github.pavanraotk.schematrace.core.PolicyFile;
 import io.github.pavanraotk.schematrace.core.SchemaReader;
 import io.github.pavanraotk.schematrace.git.GitBaselineReader;
 import io.github.pavanraotk.schematrace.git.GitBaselineReader.Failure;
+import io.github.pavanraotk.schematrace.git.GitBaselineReader.Gap;
+import io.github.pavanraotk.schematrace.git.GitBaselineReader.History;
 import io.github.pavanraotk.schematrace.git.GitBaselineReader.Result;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import org.jetbrains.annotations.Nullable;
 
 /** One run: reads the policy file and the selected versions, and judges the candidate. Blocks, so never run it on the UI thread. */
 final class Check {
 
+    /** Stands for versions that exist or may exist but could not be listed. */
+    static final String OTHER_VERSIONS = "Other versions";
+
     /**
      * @param text the candidate as it is in the editor, saved or not
      * @param policyFile the project's policy file, which may not exist
      * @param chosen a policy picked in the tool window but not saved for the team
+     * @param single empty to compare with the main branch
+     * @param several empty to find the versions in Git
      * @param git null if Git may not be run or was not found, as explained by {@code gitProblem}
      */
     record Request(Path file, String text, @Nullable Path policyFile, Optional<CompatibilityPolicy> chosen,
@@ -33,9 +44,21 @@ final class Check {
     /** @param commit null if the version could not be read */
     record Source(String reference, @Nullable String commit, @Nullable String text) {}
 
-    /** @param sources what each version in the result was read from, in the same order */
+    /**
+     * @param sources what each version in the result was read from, in the same order
+     * @param foundIn the main branch whose history and tags gave the versions, or null if the user picked them
+     */
     record Outcome(Path file, String candidate, Optional<CompatibilityPolicy> saved, boolean policyFileUnclear,
-            HistoryResult result, List<Source> sources, List<String> references) {}
+            HistoryResult result, List<Source> sources, List<String> references, @Nullable String foundIn) {}
+
+    private static final int CACHED_TEXTS = 500;
+    /** Old versions by Git object name. That name is a hash of the content, so an entry can never be out of date. */
+    private static final Map<String, String> TEXTS = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+            return size() > CACHED_TEXTS;
+        }
+    });
 
     private Check() {}
 
@@ -48,11 +71,7 @@ final class Check {
         ParseResult candidate = SchemaReader.read(request.text());
         List<HistoryResult.Compared> compared = new ArrayList<>();
         List<Source> sources = new ArrayList<>();
-        for (String reference : transitive ? request.several() : List.of(request.single())) {
-            if (cancelled.getAsBoolean()) {
-                break;
-            }
-            Result read = request.git() == null ? null : request.git().read(request.file(), reference, cancelled);
+        BiConsumer<String, Result> compare = (reference, read) -> {
             ParseResult baseline;
             if (read instanceof Result.Found found) {
                 baseline = SchemaReader.read(found.text());
@@ -63,10 +82,53 @@ final class Check {
                 sources.add(new Source(reference, null, null));
             }
             compared.add(new HistoryResult.Compared(reference, CompatibilityAnalyzer.analyze(baseline, candidate)));
+        };
+        GitBaselineReader git = request.git();
+        String foundIn = null;
+        if (transitive && request.several().isEmpty()) {
+            History history = git == null ? null : git.history(request.file(), cancelled);
+            if (history instanceof History.Listed listed) {
+                foundIn = listed.branch();
+                for (GitBaselineReader.Version version : listed.versions()) {
+                    if (cancelled.getAsBoolean()) {
+                        break;
+                    }
+                    compare.accept(version.label(), read(git, request.file(), version, cancelled));
+                }
+                // A version that is known to be missing counts as one that could not be read, so this cannot pass.
+                for (Gap gap : listed.gaps()) {
+                    sources.add(new Source(OTHER_VERSIONS, null, null));
+                    compared.add(new HistoryResult.Compared(OTHER_VERSIONS,
+                            CompatibilityAnalyzer.analyze(ParseResult.unavailable(describe(gap)), candidate)));
+                }
+            } else {
+                compare.accept(OTHER_VERSIONS, history instanceof History.Failed failed ? new Result.NotFound(failed.failure()) : null);
+            }
+        } else {
+            String single = !request.single().isEmpty() ? request.single()
+                    : git == null ? "HEAD" : git.mainBranch(request.file(), cancelled);
+            for (String reference : transitive ? request.several() : List.of(single)) {
+                if (cancelled.getAsBoolean()) {
+                    break;
+                }
+                compare.accept(reference, git == null ? null : git.read(request.file(), reference, cancelled));
+            }
         }
         List<String> references = request.git() == null ? List.of() : request.git().references(request.file(), cancelled);
         return new Outcome(request.file(), request.text(), saved, policyText != null && saved.isEmpty(),
-                HistoryResult.evaluate(policy, compared), List.copyOf(sources), references);
+                HistoryResult.evaluate(policy, compared), List.copyOf(sources), references, foundIn);
+    }
+
+    private static Result read(GitBaselineReader git, Path file, GitBaselineReader.Version version, BooleanSupplier cancelled) {
+        String known = TEXTS.get(version.blob());
+        if (known != null) {
+            return new Result.Found(version.label(), version.commit(), file.getFileName().toString(), known);
+        }
+        Result read = git.read(file, version, cancelled);
+        if (read instanceof Result.Found found) {
+            TEXTS.put(version.blob(), found.text());
+        }
+        return read;
     }
 
     /** Null if there is no such file. A file that cannot be read counts as unclear rather than absent. */
@@ -79,6 +141,14 @@ final class Check {
         } catch (IOException e) {
             return "";
         }
+    }
+
+    private static String describe(Gap gap) {
+        return switch (gap) {
+            case SHALLOW_CLONE -> "This is a shallow clone, so older versions may be missing. Nothing is fetched.";
+            case NOT_DOWNLOADED -> "Some versions have not been downloaded to this clone. Nothing is fetched.";
+            case TOO_MANY -> "There are more versions than can be checked at once. Choose the versions that matter.";
+        };
     }
 
     private static String describe(Failure failure) {

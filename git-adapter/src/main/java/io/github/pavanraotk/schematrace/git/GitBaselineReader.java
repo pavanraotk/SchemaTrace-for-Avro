@@ -2,14 +2,19 @@ package io.github.pavanraotk.schematrace.git;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
@@ -18,12 +23,17 @@ import java.util.function.BooleanSupplier;
 /**
  * Reads a file as it was at a Git reference, without a checkout.
  *
- * <p>Only {@code rev-parse}, {@code ls-tree}, {@code cat-file} and {@code for-each-ref} are run. These read the object database: they do not touch
- * the index or working tree, and run no hooks, filters or diff drivers. Arguments never pass through a shell.
+ * <p>Only {@code rev-parse}, {@code rev-list}, {@code config --list}, {@code ls-tree}, {@code cat-file} and {@code for-each-ref} are run. These read the
+ * object database: they do not touch the index or working tree, and run no hooks, filters or diff drivers. Arguments never pass through a shell.
  */
 public final class GitBaselineReader {
 
     static final int MAX_BYTES = 8_000_000;
+    private static final int MAX_VERSIONS = 200;
+    private static final int MAX_TAGS = 5_000;
+    /** Where released schemas are expected, most trusted first. */
+    private static final List<String> MAIN_BRANCHES = List.of("refs/remotes/origin/HEAD", "refs/remotes/origin/main",
+            "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master");
 
     public enum Failure {
         GIT_UNAVAILABLE,
@@ -45,6 +55,29 @@ public final class GitBaselineReader {
         record Found(String reference, String commit, String repositoryPath, String text) implements Result {}
 
         record NotFound(Failure failure) implements Result {}
+    }
+
+    /**
+     * One distinct content the file has had.
+     *
+     * @param label a tag, or the start of a commit hash if no tag holds this content
+     * @param blob identifies the content, so it never changes
+     */
+    public record Version(String label, String commit, String blob) {}
+
+    /** Why some versions could not be listed. */
+    public enum Gap { SHALLOW_CLONE, NOT_DOWNLOADED, TOO_MANY }
+
+    public sealed interface History {
+
+        /**
+         * @param branch the main branch that was followed
+         * @param versions newest first on that branch, then any found only in tags
+         * @param gaps empty if every version on the branch and in the tags, at this path, is listed
+         */
+        record Listed(String branch, List<Version> versions, Set<Gap> gaps) implements History {}
+
+        record Failed(Failure failure) implements History {}
     }
 
     private static final class GitException extends Exception {
@@ -124,6 +157,126 @@ public final class GitBaselineReader {
         }
     }
 
+    /**
+     * The branch releases are expected to come from: the remote's main branch as last fetched, else a local one, else HEAD.
+     * Blocks.
+     */
+    public String mainBranch(Path file, BooleanSupplier cancelled) {
+        try {
+            return shortName(mainReference(file.toAbsolutePath().getParent(), cancelled));
+        } catch (GitException e) {
+            return "HEAD";
+        }
+    }
+
+    private String mainReference(Path folder, BooleanSupplier cancelled) throws GitException {
+        List<String> arguments = new ArrayList<>(List.of("for-each-ref", "--format=%(refname) %(symref)"));
+        arguments.addAll(MAIN_BRANCHES);
+        List<String> found = text(run(folder, cancelled, Failure.NOT_A_REPOSITORY, arguments.toArray(String[]::new))).lines().toList();
+        for (String branch : MAIN_BRANCHES) {
+            for (String line : found) {
+                String[] names = line.split(" ");
+                if (names[0].equals(branch)) {
+                    return names.length > 1 ? names[1] : branch;
+                }
+            }
+        }
+        return "HEAD";
+    }
+
+    private static String shortName(String reference) {
+        return reference.replaceFirst("^refs/(heads|remotes)/", "");
+    }
+
+    /**
+     * Finds the versions of a file that were on the main branch or in any local tag. Commits inside merged branches are left
+     * out, since work in progress was not released. Earlier paths of a renamed file are not followed. Blocks.
+     */
+    public History history(Path file, BooleanSupplier cancelled) {
+        Path folder = file.toAbsolutePath().getParent();
+        try {
+            String path = text(run(folder, cancelled, Failure.NOT_A_REPOSITORY, "rev-parse", "--show-prefix")).strip()
+                    + file.getFileName();
+            if (path.indexOf('\n') >= 0) { // The queries below are separated by line breaks.
+                return new History.Failed(Failure.UNREADABLE);
+            }
+            Set<Gap> gaps = EnumSet.noneOf(Gap.class);
+            if (text(run(folder, cancelled, Failure.UNREADABLE, "rev-parse", "--is-shallow-repository")).strip().equals("true")) {
+                gaps.add(Gap.SHALLOW_CLONE);
+            }
+            boolean partial = text(run(folder, cancelled, Failure.UNREADABLE, "config", "--name-only", "--list")).lines()
+                    .anyMatch(name -> name.endsWith(".promisor") || name.equals("extensions.partialclone"));
+            String branch = mainReference(folder, cancelled);
+            List<String> commits = text(run(folder, cancelled, Failure.UNKNOWN_REFERENCE, "--literal-pathspecs", "rev-list",
+                    "--first-parent", "--max-count=" + (MAX_TAGS + 1), branch, "--", file.getFileName().toString()))
+                    .lines().toList();
+            List<String> tags = text(run(folder, cancelled, Failure.UNREADABLE, "for-each-ref", "--sort=-creatordate",
+                    "--count=" + (MAX_TAGS + 1), "--format=%(refname) %(refname:short)", "refs/tags")).lines().toList();
+            if (commits.size() > MAX_TAGS || tags.size() > MAX_TAGS) {
+                gaps.add(Gap.TOO_MANY);
+            }
+
+            List<String> queries = new ArrayList<>();
+            commits.forEach(commit -> queries.add(commit + ":" + path));
+            for (String tag : tags) {
+                String name = tag.substring(0, tag.indexOf(' '));
+                queries.add(name + ":" + path);
+                queries.add(name + "^{commit}");
+            }
+            List<String> answers = queries.isEmpty() ? List.of() : text(execute(folder, cancelled, Failure.UNREADABLE,
+                    String.join("\n", queries) + "\n", "cat-file", "--batch-check=%(objecttype) %(objectname)")).lines().toList();
+            if (answers.size() != queries.size()) {
+                return new History.Failed(Failure.UNREADABLE);
+            }
+
+            Map<String, Version> byBlob = new LinkedHashMap<>();
+            for (int i = 0; i < commits.size(); i++) {
+                String commit = commits.get(i);
+                String blob = object(answers.get(i), "blob");
+                if (blob != null) {
+                    byBlob.putIfAbsent(blob, new Version(commit.substring(0, 10), commit, blob));
+                } else if (!text(run(folder, cancelled, Failure.UNREADABLE,
+                        "--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--", path)).isEmpty()) {
+                    gaps.add(Gap.NOT_DOWNLOADED); // Listed in the commit, so absent rather than deleted there.
+                }
+            }
+            Set<String> tagged = new HashSet<>();
+            for (int i = 0; i < tags.size(); i++) {
+                String blob = object(answers.get(commits.size() + 2 * i), "blob");
+                String commit = object(answers.get(commits.size() + 2 * i + 1), "commit");
+                if (blob != null && commit != null) {
+                    if (tagged.add(blob)) { // The newest tag holding this content names it.
+                        byBlob.put(blob, new Version(tags.get(i).substring(tags.get(i).indexOf(' ') + 1), commit, blob));
+                    }
+                } else if (partial && commit != null) {
+                    gaps.add(Gap.NOT_DOWNLOADED); // Git does not say whether the file is absent or only not downloaded.
+                }
+            }
+            List<Version> versions = List.copyOf(byBlob.values());
+            if (versions.size() > MAX_VERSIONS) {
+                gaps.add(Gap.TOO_MANY);
+                versions = versions.subList(0, MAX_VERSIONS);
+            }
+            return new History.Listed(shortName(branch), versions, gaps);
+        } catch (GitException e) {
+            return new History.Failed(e.failure);
+        }
+    }
+
+    private static String object(String answer, String type) {
+        return answer.startsWith(type + " ") ? answer.substring(type.length() + 1) : null;
+    }
+
+    /** Reads a version {@link #history} listed. Blocks. */
+    public Result read(Path file, Version version, BooleanSupplier cancelled) {
+        try {
+            byte[] content = run(file.toAbsolutePath().getParent(), cancelled, Failure.UNREADABLE, "cat-file", "blob", version.blob());
+            return new Result.Found(version.label(), version.commit(), file.getFileName().toString(), text(content));
+        } catch (GitException e) {
+            return new Result.NotFound(e.failure);
+        }
+    }
+
     private static String text(byte[] bytes) throws GitException {
         try {
             return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
@@ -133,6 +286,11 @@ public final class GitBaselineReader {
     }
 
     private byte[] run(Path folder, BooleanSupplier cancelled, Failure onError, String... arguments) throws GitException {
+        return execute(folder, cancelled, onError, "", arguments);
+    }
+
+    private byte[] execute(Path folder, BooleanSupplier cancelled, Failure onError, String input, String... arguments)
+            throws GitException {
         List<String> command = new ArrayList<>(List.of(git.toString()));
         command.addAll(List.of(arguments));
         ProcessBuilder builder = new ProcessBuilder(command)
@@ -155,8 +313,8 @@ public final class GitBaselineReader {
             throw new GitException(folder.toFile().isDirectory() ? Failure.GIT_UNAVAILABLE : Failure.NOT_A_REPOSITORY);
         }
         try {
-            process.getOutputStream().close();
             CompletableFuture<byte[]> output = read(process.getInputStream());
+            write(process.getOutputStream(), input);
             long deadline = System.nanoTime() + timeout.toNanos();
             while (!process.waitFor(50, TimeUnit.MILLISECONDS)) {
                 if (cancelled.getAsBoolean()) {
@@ -183,6 +341,21 @@ public final class GitBaselineReader {
             process.descendants().forEach(ProcessHandle::destroyForcibly);
             process.destroyForcibly();
         }
+    }
+
+    /** On its own thread, because a process that stops reading would block the writer. */
+    private static void write(OutputStream stream, String input) throws IOException {
+        if (input.isEmpty()) {
+            stream.close();
+            return;
+        }
+        Thread.ofVirtual().start(() -> {
+            try (stream) {
+                stream.write(input.getBytes(StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                // The process ended early. Its exit code or short output reports that.
+            }
+        });
     }
 
     private static CompletableFuture<byte[]> read(InputStream stream) {

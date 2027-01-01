@@ -176,15 +176,23 @@ While an `.avsc` file is edited:
 
 ### ST-012 Historical and transitive compatibility [A01]
 
-Support BACKWARD_TRANSITIVE, FORWARD_TRANSITIVE and FULL_TRANSITIVE, checking the candidate against every local Git reference the
-user selects **[D2]**. Nothing is selected or discovered automatically.
+Support BACKWARD_TRANSITIVE, FORWARD_TRANSITIVE and FULL_TRANSITIVE. By default the candidate is checked against every distinct version
+of the schema found in Git **[D4]**:
+
+- Versions come from the main branch (the remote's as last fetched, else the local one) and from all local tags. Commits inside merged
+  or unmerged branches are left out, because they were not released
+- The user can choose specific branches, tags or commits instead
+- If the history is known to be incomplete, as in a shallow or partial clone, the result cannot be PASS
+- Earlier paths of a renamed file are not followed
+
+Other policies compare with the main branch unless the user picks another reference.
 
 - Show each version's result, the aggregate, the versions that failed and why, and which versions were included
 - Do not treat Git history as the complete registry history. When coverage is unknown, say that only the supplied versions were
   checked, and do not claim registry compliance
 - Any known incompatibility means FAIL. With none found but a required baseline unreadable, the aggregate is UNKNOWN
 
-- **[D2]** A PASS names the versions checked and never implies that production consumers are safe. No versions selected is UNKNOWN
+- **[D2]** A PASS names the versions checked and never implies that production consumers are safe. No versions found is UNKNOWN
 
 ## 5. Interface
 
@@ -278,7 +286,7 @@ Logical type or semantic changes the engine does not cover get a separate warnin
 
 ## 9. Out of scope for 0.1.0
 
-Kafka and Schema Registry connections, automatic consumer discovery, automatic Git history scanning **[D2]**, production dependency mapping, schema registration, automatic
+Kafka and Schema Registry connections, automatic consumer discovery, production dependency mapping, schema registration, automatic
 schema changes, Protobuf, JSON Schema and other formats, Avro IDL conversion, automatic resolution of external files, continuous
 repository-wide scanning, governance dashboards, and paid features.
 
@@ -286,7 +294,7 @@ repository-wide scanning, governance dashboards, and paid features.
 
 | Version | Candidate scope |
 |---|---|
-| 0.1.0 | Policy validation against one or more selected Git references **[D2]**. P1 if time allows: two local files, reports |
+| 0.1.0 | Policy validation against the schema's Git history **[D4]**. P1 if time allows: two local files, reports |
 | 0.1.1 | Feedback, usability and regression fixes |
 | 0.2.0 | Multi-schema comparison, external references |
 | 0.3.0 | Optional read-only Schema Registry policy and history |
@@ -329,3 +337,6 @@ Order of work: transitive policies in the core, with tests; a minimal IntelliJ w
 developer interviews; then the remaining P0 work, documentation and packaging.
 
 Added afterwards on the same day **[D3]**: the full list of schema differences (ST-004) is P0, with harmless changes marked as such.
+
+Changed on 2 January 2027 **[D4]**: SchemaTrace finds a schema's versions in Git itself, replacing the explicit selection in decision 2.
+Manual selection remains. Developer interviews no longer come before the release.

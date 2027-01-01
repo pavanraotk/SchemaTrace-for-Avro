@@ -171,6 +171,7 @@ class GitBaselineReaderTest {
         for (String reference : List.of("HEAD", "main", "release/1.x", "v1", "nope")) {
             reader.read(schema, reference, () -> false);
         }
+        history();
 
         TreeMap<String, byte[]> after = snapshot();
         assertEquals(before.keySet(), after.keySet());
@@ -218,5 +219,115 @@ class GitBaselineReaderTest {
     @Test
     void listsNothingOutsideARepository() {
         assertEquals(List.of(), reader.references(temp.resolve("Order.avsc"), () -> false));
+    }
+
+    private GitBaselineReader.History.Listed history() {
+        return assertInstanceOf(GitBaselineReader.History.Listed.class, reader.history(schema, () -> false));
+    }
+
+    private List<String> labels() {
+        return history().versions().stream().map(GitBaselineReader.Version::label).toList();
+    }
+
+    private String head() throws Exception {
+        return git(repository, "rev-parse", "HEAD").substring(0, 10);
+    }
+
+    @Test
+    void findsEachDistinctVersionNewestFirst() throws Exception {
+        String second = head();
+        Files.writeString(repository.resolve("unrelated.txt"), "x");
+        commit("unrelated");
+        git(repository, "tag", "same-schema-as-second");
+        Files.writeString(schema, V1);
+        commit("back to first");
+        var found = history();
+        assertEquals("main", found.branch());
+        assertEquals(java.util.Set.of(), found.gaps());
+        assertEquals(List.of("v1", "same-schema-as-second"), labels());
+        for (var version : found.versions()) {
+            Found read = assertInstanceOf(Found.class, reader.read(schema, version, () -> false));
+            assertEquals(textAt(version.label()), read.text());
+            assertEquals(git(repository, "rev-parse", version.label() + "^{commit}"), version.commit());
+        }
+        git(repository, "tag", "-d", "same-schema-as-second");
+        assertEquals(List.of("v1", second), labels());
+    }
+
+    /** Work in progress was never released, but a tag on any branch was. */
+    @Test
+    void leavesOutWorkInProgressButKeepsTagsOnOtherBranches() throws Exception {
+        String second = head();
+        git(repository, "switch", "--quiet", "-c", "feature");
+        Files.writeString(schema, V2 + " ");
+        commit("work in progress");
+        assertEquals(List.of(second, "v1"), labels(), "commits on the current feature branch");
+        Files.writeString(schema, V2 + "\n");
+        commit("finished");
+        git(repository, "switch", "--quiet", "main");
+        git(repository, "merge", "--quiet", "--no-ff", "-m", "merge", "feature");
+        String merge = head();
+        assertEquals(List.of(merge, second, "v1"), labels(), "commits inside a merged branch");
+
+        git(repository, "switch", "--quiet", "release/1.x");
+        Files.writeString(schema, V1 + "\n");
+        commit("hotfix");
+        git(repository, "tag", "v1.0.1");
+        assertEquals(List.of(merge, second, "v1", "v1.0.1"), labels());
+    }
+
+    @Test
+    void prefersTheRemotesMainBranch() throws Exception {
+        git(temp, "clone", "--quiet", repository.toString(), "clone");
+        Path cloned = temp.resolve("clone").resolve(repository.relativize(schema).toString());
+        assertEquals("origin/main", reader.mainBranch(cloned, () -> false));
+        assertEquals("main", reader.mainBranch(schema, () -> false));
+        git(repository, "branch", "-m", "main", "trunk");
+        assertEquals("HEAD", reader.mainBranch(schema, () -> false));
+        assertEquals(2, history().versions().size());
+    }
+
+    @Test
+    void saysWhenVersionsMayBeMissing() throws Exception {
+        git(temp, "clone", "--quiet", "--depth=1", repository.toUri().toString(), "shallow");
+        Path shallow = temp.resolve("shallow").resolve(repository.relativize(schema).toString());
+        var found = assertInstanceOf(GitBaselineReader.History.Listed.class, reader.history(shallow, () -> false));
+        assertEquals(java.util.Set.of(GitBaselineReader.Gap.SHALLOW_CLONE), found.gaps());
+
+        git(repository, "config", "uploadpack.allowFilter", "true");
+        git(temp, "clone", "--quiet", "--filter=blob:none", repository.toUri().toString(), "partial");
+        Path partial = temp.resolve("partial").resolve(repository.relativize(schema).toString());
+        // Older Git versions stop at the first object that is not there; newer ones report it and go on.
+        var listed = reader.history(partial, () -> false);
+        if (listed instanceof GitBaselineReader.History.Listed some) {
+            assertEquals(java.util.Set.of(GitBaselineReader.Gap.NOT_DOWNLOADED), some.gaps());
+            assertEquals(1, some.versions().size());
+        } else {
+            assertEquals(new GitBaselineReader.History.Failed(Failure.UNREADABLE), listed);
+        }
+    }
+
+    @Test
+    void aDeletedFileIsNotAGapAndANewFileHasNoVersions() throws Exception {
+        git(repository, "rm", "--quiet", "orders/src/main/avro/Order.avsc");
+        git(repository, "commit", "--quiet", "-m", "delete");
+        Files.createDirectories(schema.getParent());
+        Files.writeString(schema, V2);
+        commit("restore");
+        assertEquals(java.util.Set.of(), history().gaps());
+        assertEquals(List.of(head(), "v1"), labels());
+
+        Path odd = Files.writeString(schema.resolveSibling("New [1] é.avsc"), V1);
+        var none = assertInstanceOf(GitBaselineReader.History.Listed.class, reader.history(odd, () -> false));
+        assertEquals(List.of(), none.versions());
+        commit("odd name");
+        none = assertInstanceOf(GitBaselineReader.History.Listed.class, reader.history(odd, () -> false));
+        assertEquals(1, none.versions().size());
+    }
+
+    @Test
+    void listsNoHistoryOutsideARepository() throws Exception {
+        Path outside = Files.writeString(Files.createDirectory(temp.resolve("plain")).resolve("Order.avsc"), V1);
+        assertEquals(new GitBaselineReader.History.Failed(Failure.NOT_A_REPOSITORY), reader.history(outside, () -> false));
     }
 }
