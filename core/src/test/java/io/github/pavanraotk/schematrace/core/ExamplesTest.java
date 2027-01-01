@@ -5,7 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -44,5 +47,27 @@ class ExamplesTest {
             assertEquals(expected[i], result.verdict(), "against v" + (i + 1));
             assertEquals(warnings, result.analysis().warnings().size());
         }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({
+        "add-merchant-id,     PASS, ''",
+        "remove-reference,    PASS, ''",
+        "remove-currency,     FAIL, v1 v2",
+        "remove-channel,      FAIL, v2 v3 v4",
+        "add-refunded-status, FAIL, v1 v2 v3 v4",
+        "change-amount-scale, PASS, ''"
+    })
+    void transitiveChecksNameTheVersionsThatFail(String change, PolicyResult.Verdict expected, String failing) throws IOException {
+        List<HistoryResult.Compared> compared = new ArrayList<>();
+        for (String version : List.of("v1", "v2", "v3", "v4")) {
+            compared.add(new HistoryResult.Compared(version,
+                    forward("history/" + version + ".avsc", "changes/" + change + ".avsc").analysis()));
+        }
+        HistoryResult result = HistoryResult.evaluate(Optional.of(CompatibilityPolicy.FORWARD_TRANSITIVE), compared);
+        assertEquals(expected, result.verdict());
+        assertEquals(failing, result.versions().stream()
+                .filter(version -> version.result().verdict() == PolicyResult.Verdict.FAIL)
+                .map(HistoryResult.Version::label).collect(Collectors.joining(" ")));
     }
 }

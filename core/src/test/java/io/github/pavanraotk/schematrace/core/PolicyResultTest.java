@@ -123,7 +123,7 @@ class PolicyResultTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "forward", "FORWARD_TRANSITIVE", "junk"})
+    @ValueSource(strings = {"", "forward", "FORWARD_TRANSITIVES", "junk"})
     void anUnrecognisedSavedPolicyIsNotConfigured(String saved) {
         assertEquals(Optional.empty(), CompatibilityPolicy.parse(saved));
         assertEquals(Optional.empty(), CompatibilityPolicy.parse(null));

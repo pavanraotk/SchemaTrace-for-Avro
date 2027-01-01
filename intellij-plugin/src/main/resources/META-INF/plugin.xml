@@ -1,0 +1,31 @@
+<idea-plugin>
+    <id>io.github.pavanraotk.schematrace</id>
+    <name>SchemaTrace for Avro</name>
+    <vendor>Pavan Rao</vendor>
+
+    <description><![CDATA[
+    <p>Check an Avro schema change against your team's compatibility policy and the versions already in Git, before you commit.</p>
+    <ul>
+      <li><b>One clear answer:</b> whether the change meets the policy your team requires, from <code>BACKWARD</code> to
+          <code>FULL_TRANSITIVE</code>.</li>
+      <li><b>Checked against Git:</b> pick a local branch, tag or commit, or several for transitive policies. Nothing is checked
+          out or downloaded.</li>
+      <li><b>Explained:</b> which field breaks which readers, with a link to the line.</li>
+      <li><b>Risks Avro accepts:</b> changes such as a different decimal scale get a warning even when the policy passes.</li>
+      <li><b>Updates as you edit</b>, including changes you have not saved.</li>
+    </ul>
+    <p>Works offline. A pass covers only the versions you select. It does not read a Schema Registry or know which versions your
+    consumers use. Open it from <b>View → Tool Windows → SchemaTrace</b>.</p>
+    <p><i>Apache Avro is a trademark of the Apache Software Foundation. SchemaTrace is an independent project, not affiliated with
+    or endorsed by it.</i></p>
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="SchemaTrace"
+                    anchor="bottom"
+                    icon="/icons/schemaTrace.svg"
+                    factoryClass="io.github.pavanraotk.schematrace.intellij.SchemaTraceToolWindowFactory"/>
+    </extensions>
+</idea-plugin>

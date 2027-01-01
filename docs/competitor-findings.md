@@ -83,17 +83,21 @@ chose to close them without testing:
 - **Test 6:** IntelliJ saves automatically by default, so unsaved edits are not treated as a difference between products.
 - **Test 7:** both plugins are assumed to remember the policy, so remembering it is not claimed as an advantage.
 
+**Correct** means the plugin gave the right answer, not that the schema change passed. An earlier version of this table said "Pass",
+which made test 3 read as though both plugins had missed the break. The results were checked again: **both reported the
+incompatibility**, so neither has a known defect there.
+
 | # | Test | Schema Evolution Guard for Kafka | Protobuf & Avro Schema Guard |
 |---|---|---|---|
-| 1 | FORWARD, `remove-channel` against v4 | Pass | Pass (against `HEAD`) |
-| 2 | FORWARD, `remove-currency` against v4 | Pass | Pass |
-| 3 | FORWARD, `remove-currency` against v1 | Pass | Pass |
-| 4 | Warns about decimal scale 2 to 4 | Pass: listed for review, consequence not explained | **Fail**: COMPATIBLE, no findings |
-| 5 | BACKWARD, `order-created`, names `postcode` and `currency` | Partial: the failure is reported on `delivery` as `MISSING_UNION_BRANCH`; the nested field is a separate row | Pass, with correct lines |
+| 1 | FORWARD, `remove-channel` against v4 | Correct: reported a failure | Correct: reported a failure (against `HEAD`) |
+| 2 | FORWARD, `remove-currency` against v4 | Correct: compatible | Correct: compatible |
+| 3 | FORWARD, `remove-currency` against v1 | Correct: "Policy failed", `$.currency READER_FIELD_MISSING_DEFAULT_VALUE` | Correct: BREAKING (1), on `currency` |
+| 4 | Warns about decimal scale 2 to 4 | Warned: listed for review, consequence not explained | **No warning**: COMPATIBLE, no findings |
+| 5 | BACKWARD, `order-created`, names `postcode` and `currency` | Partial: the failure is reported on `delivery` as `MISSING_UNION_BRANCH`; the nested field is a separate row | Correct, with the right lines |
 | 6 | Unsaved edits | Not tested; the screen asks for "saved" schemas | Not tested; see the note on Analyze below |
 | 7 | Policy remembered after a restart | Not tested, assumed yes | Not tested, assumed yes, although no use of IntelliJ's settings storage was found in the package |
-| 8 | Git tag as the baseline | **Fail**: files only | **Fail**: `HEAD`, a file or pasted text only |
-| 9 | FORWARD_TRANSITIVE over v1 to v5 | Pass: a matrix shows v1 and v2 failing | **Fail**: no transitive modes |
+| 8 | Git tag as the baseline | **Not possible**: files only | **Not possible**: `HEAD`, a file or pasted text only |
+| 9 | FORWARD_TRANSITIVE over v1 to v5 | Correct: a matrix shows v1 and v2 failing | **Not possible**: no transitive modes |
 
 Also seen in **Schema Guard**:
 

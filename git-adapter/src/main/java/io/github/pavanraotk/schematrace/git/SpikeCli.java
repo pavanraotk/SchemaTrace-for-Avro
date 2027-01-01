@@ -14,7 +14,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Optional;
-import java.util.stream.Stream;
 
 /** Feasibility prototype only: prints one comparison. The product is the IntelliJ plugin. */
 public final class SpikeCli {
@@ -26,7 +25,8 @@ public final class SpikeCli {
         Optional<CompatibilityPolicy> policy = Optional.empty();
         if (args.length > 2 && args[0].equals("--policy")) {
             policy = CompatibilityPolicy.parse(args[1]);
-            if (policy.isEmpty()) {
+            // This prototype compares one version. Several versions are checked in the plugin.
+            if (policy.isEmpty() || policy.get().transitive()) {
                 System.err.println("Unknown policy. Use BACKWARD, FORWARD, FULL or NONE.");
                 System.exit(64);
             }
@@ -36,7 +36,7 @@ public final class SpikeCli {
             print(policy, args[0], CompatibilityAnalyzer.analyze(file(Path.of(args[0])), file(Path.of(args[1]))));
         } else if (args.length == 3 && args[0].equals("--git")) {
             Path candidate = Path.of(args[2]);
-            Path git = findGit();
+            Path git = GitExecutable.find(System.getenv()).orElse(null);
             Result result = git == null
                     ? new Result.NotFound(GitBaselineReader.Failure.GIT_UNAVAILABLE)
                     : new GitBaselineReader(git, Duration.ofSeconds(10)).read(candidate, args[1], () -> false);
@@ -59,17 +59,6 @@ public final class SpikeCli {
         } catch (IOException e) {
             return ParseResult.unavailable("The file could not be read as UTF-8 text.");
         }
-    }
-
-    private static Path findGit() {
-        String path = System.getenv().getOrDefault("PATH", "");
-        return Stream.of(path.split(java.io.File.pathSeparator))
-                .filter(folder -> !folder.isBlank())
-                .flatMap(folder -> Stream.of(Path.of(folder, "git"), Path.of(folder, "git.exe")))
-                .filter(Path::isAbsolute)
-                .filter(Files::isExecutable)
-                .findFirst()
-                .orElse(null);
     }
 
     private static void print(Optional<CompatibilityPolicy> policy, String baseline, Analysis analysis) {

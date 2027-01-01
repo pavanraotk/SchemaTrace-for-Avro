@@ -1,15 +1,15 @@
 # Product requirements: SchemaTrace for Avro
 
 Version 0.1.0 · Consolidates the original PRD with **Amendment 01** (1 January 2027). Changes from the amendment are marked
-**[A01]**. Product owner decisions made after the competitor trial are marked **[D1]**. What is still unsettled is in
-[open decisions](#open-decisions).
+**[A01]**. Product owner decisions made after the competitor trial are marked **[D1]**, and those made when the plan was approved
+(PR #2) are marked **[D2]** and listed in [decisions](#decisions).
 
 | Attribute | Detail |
 |---|---|
 | Platform | IntelliJ IDEA 2025.3+ |
 | Technology | Java 21, Gradle, IntelliJ Platform SDK |
 | Licence | Apache 2.0, free and open source |
-| Status | Direction agreed: build on Git history **[D1]**. Plan under product owner review; plugin not started |
+| Status | **Approved for implementation [D2].** First Git workflow in progress; not released |
 
 ## 1. Vision
 
@@ -48,7 +48,7 @@ data engineers using Avro.
 
 | ID | Requirement | Priority |
 |---|---|---|
-| ST-001 | Manual schema comparison | P0 |
+| ST-001 | Manual schema comparison | P1 **[D2]** |
 | ST-002 | Git baseline comparison | P0 |
 | ST-003 | Compatibility analysis | P0 |
 | ST-004 | Semantic differences | P0 |
@@ -59,7 +59,14 @@ data engineers using Avro.
 | ST-009 | Policy-specific verdict **[A01]** | P0 |
 | ST-010 | Policy-aware explanations **[A01]** | P0 |
 | ST-011 | Developer editing workflow **[A01]** | P0 |
-| ST-012 | Historical and transitive compatibility **[A01]** | P1 |
+| ST-012 | Historical and transitive compatibility **[A01]** | P0 **[D2]** |
+
+**[D2] P0 scope of 0.1.0:** all seven policies; comparison with Git branches, tags and commits; several selected references at once;
+policy verdict; version-by-version matrix; field-level explanations; source navigation; semantic risk warnings; shared policy file;
+live validation with stale-result protection.
+
+ST-004 was not in that list. Its risk warnings are P0; whether the full list of differences is too is an
+[open question](#open-question).
 
 ### ST-001 Manual schema comparison
 
@@ -116,12 +123,16 @@ baseline, candidate and directions, and omit default values unless asked, becaus
 
 ### ST-008 Policy configuration [A01]
 
-Configure the required policy per project: BACKWARD, FORWARD, FULL or NONE.
+Configure the required policy per project: BACKWARD, FORWARD, FULL, their three transitive forms, or NONE **[D2]**.
 
 - Ask on first use; never assume the organisation's policy
 - Keep the choice across IDE restarts, and allow it to change without editing schema files
 - Show the policy prominently, marked as chosen by the user and not read from a Schema Registry
-- Add the transitive policies with ST-012
+
+**[D2] Shared policy file.** The policy belongs to the team, so it is kept in `schematrace.properties` in the project folder, to be
+committed like any other file. The file is optional, and is created or changed only when the user presses **Save for Team**. A policy
+picked without saving applies only to that developer until the project closes, and is labelled so. A file with an unrecognised policy
+counts as not configured.
 
 ### ST-009 Policy-specific verdict [A01]
 
@@ -157,15 +168,15 @@ While an `.avsc` file is edited:
 
 ### ST-012 Historical and transitive compatibility [A01]
 
-Support BACKWARD_TRANSITIVE, FORWARD_TRANSITIVE and FULL_TRANSITIVE, checking the candidate against every supplied version, from
-local files or explicitly chosen Git references.
+Support BACKWARD_TRANSITIVE, FORWARD_TRANSITIVE and FULL_TRANSITIVE, checking the candidate against every local Git reference the
+user selects **[D2]**. Nothing is selected or discovered automatically.
 
 - Show each version's result, the aggregate, the versions that failed and why, and which versions were included
 - Do not treat Git history as the complete registry history. When coverage is unknown, say that only the supplied versions were
   checked, and do not claim registry compliance
 - Any known incompatibility means FAIL. With none found but a required baseline unreadable, the aggregate is UNKNOWN
 
-P1, and not part of the MVP without product approval.
+- **[D2]** A PASS names the versions checked and never implies that production consumers are safe. No versions selected is UNKNOWN
 
 ## 5. Interface
 
@@ -178,7 +189,7 @@ P1, and not part of the MVP without product approval.
 5. Semantic differences and warnings
 6. Actionable explanations
 
-Always state that only the selected baseline was checked, and that registry policies and application behaviour were not. Stay
+Always state that only the selected versions were checked, and that registry policies and application behaviour were not. Stay
 consistent with ConfigTrace: native components, light and dark themes, and familiar IDE interactions.
 
 ## 6. Architecture
@@ -249,7 +260,7 @@ Logical type or semantic changes the engine does not cover get a separate warnin
 | Requirement | Acceptance criteria |
 |---|---|
 | Privacy | No telemetry, network requests or schema uploads |
-| Safety | No file modification, checkout, staging or schema registration |
+| Safety | No checkout, staging or schema registration. The only file written is the policy file, on request **[D2]** |
 | Reliability | Invalid or unsupported input never gives a false Compatible or **[A01]** PASS |
 | Performance | Under one second for two typical schemas |
 | Responsiveness | Never block the UI thread |
@@ -259,7 +270,7 @@ Logical type or semantic changes the engine does not cover get a separate warnin
 
 ## 9. Out of scope for 0.1.0
 
-Kafka and Schema Registry connections, automatic consumer discovery, production dependency mapping, schema registration, automatic
+Kafka and Schema Registry connections, automatic consumer discovery, automatic Git history scanning **[D2]**, production dependency mapping, schema registration, automatic
 schema changes, Protobuf, JSON Schema and other formats, Avro IDL conversion, automatic resolution of external files, continuous
 repository-wide scanning, governance dashboards, and paid features.
 
@@ -267,9 +278,9 @@ repository-wide scanning, governance dashboards, and paid features.
 
 | Version | Candidate scope |
 |---|---|
-| 0.1.0 | Policy validation against one local or Git baseline |
+| 0.1.0 | Policy validation against one or more selected Git references **[D2]**. P1 if time allows: two local files, reports |
 | 0.1.1 | Feedback, usability and regression fixes |
-| 0.2.0 | Transitive checks (ST-012, unless brought forward), multi-schema comparison, external references |
+| 0.2.0 | Multi-schema comparison, external references |
 | 0.3.0 | Optional read-only Schema Registry policy and history |
 | Future | Environment drift, other formats |
 
@@ -277,14 +288,14 @@ Everything after 0.1.0 is provisional.
 
 ## 11. Success metrics
 
-Interview 5 developers before full development, with 2–3 willing to trial. Then 50 downloads in 30 days, 200 in 90 days, 5
+Interview 5 developers alongside the first Git workflow, before polishing the rest **[D2]**, with 2–3 willing to trial. Then 50 downloads in 30 days, 200 in 90 days, 5
 meaningful feedback reports, and no known critical compatibility defects at release. Measure without telemetry.
 
 ## 12. Definition of done
 
-- [ ] Competitor findings reviewed, and feasibility spike approved by Pavan
+- [x] Competitor findings reviewed, and feasibility spike approved by Pavan
 - [ ] Core acceptance tests passing, including policy verdicts
-- [ ] Manual and Git comparison tested; unsupported cases handled honestly
+- [ ] Git comparison, single and transitive, tested; unsupported cases handled honestly
 - [ ] Policy prompt, persistence and live editing tested in the IDE **[A01]**
 - [ ] Light and dark themes tested, and manual smoke test completed
 - [ ] Windows, Linux and macOS CI, and Plugin Verifier, passing
@@ -292,10 +303,24 @@ meaningful feedback reports, and no known critical compatibility defects at rele
 - [ ] Privacy and scope limitations documented
 - [ ] Plugin ZIP ready for submission
 
-## Open decisions
+## Decisions
 
-1. **Proceed with the build** after reviewing this plan, and whether the five developer interviews in section 11 still come first.
-2. **Transitive checks.** The original PRD excluded them from 0.1.0; the amendment makes them P1. They are shown above as 0.2.0
-   until decided. The [recommendation](feasibility-spike.md#decisions-needed) is to bring them into 0.1.0 for selected Git references. The firsthand problem in section 2 depends on them: see [the spike](feasibility-spike.md#forward-alone-does-not-solve-the-stated-problem).
-3. **Comparing two local files (ST-001).** Still P0. If nobody keeps old versions as files, it could move to P1.
-4. **Where the policy is saved.** Personal to each developer, or in a project file the team can commit.
+Approved by the product owner on 1 January 2027 **[D2]**:
+
+1. Lead with policy validation against Git history.
+2. Transitive compatibility (ST-012) is P0, for explicitly selected local Git references.
+3. Support all seven policies, including NONE.
+4. Comparing two local files (ST-001) is P1.
+5. The team's policy is kept in an optional, committable file, written only on request.
+6. Keep the Avro engine's verdict, and show semantic warnings prominently.
+7. Keep the read-only adapter for the installed Git.
+8. Recheck competitor trial test 3. Done: both plugins were right; see [the findings](competitor-findings.md#hands-on-trial).
+9. Set up CI on all three systems and check dependency isolation early.
+
+Order of work: transitive policies in the core, with tests; a minimal IntelliJ workflow; a demonstration with the payments example;
+developer interviews; then the remaining P0 work, documentation and packaging.
+
+### Open question
+
+Is the full list of semantic differences (ST-004), such as every added or renamed field, still P0 for 0.1.0? The approved scope
+names risk warnings but not this list.

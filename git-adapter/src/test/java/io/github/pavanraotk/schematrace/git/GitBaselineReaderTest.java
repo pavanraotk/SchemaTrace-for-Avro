@@ -192,4 +192,20 @@ class GitBaselineReaderTest {
         assertEquals(V1, git(temp.resolve("partial"), "cat-file", "blob", "v1:orders/src/main/avro/Order.avsc"));
         assertNotNull(textAt("v1"));
     }
+
+    @Test
+    void listsLocalBranchesAndTagsThatCanBeRead() throws Exception {
+        git(repository, "branch", "v1");
+        List<String> references = reader.references(schema, () -> false);
+        assertEquals(java.util.Set.of("main", "release/1.x", "heads/v1", "tags/v1"), java.util.Set.copyOf(references));
+        for (String reference : references) {
+            assertInstanceOf(Found.class, reader.read(schema, reference, () -> false), reference);
+        }
+        assertEquals(V1, assertInstanceOf(Found.class, reader.read(schema, "tags/v1", () -> false)).text());
+    }
+
+    @Test
+    void listsNothingOutsideARepository() {
+        assertEquals(List.of(), reader.references(temp.resolve("Order.avsc"), () -> false));
+    }
 }

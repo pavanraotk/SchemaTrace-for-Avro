@@ -18,7 +18,7 @@ import java.util.function.BooleanSupplier;
 /**
  * Reads a file as it was at a Git reference, without a checkout.
  *
- * <p>Only {@code rev-parse}, {@code ls-tree} and {@code cat-file} are run. These read the object database: they do not touch
+ * <p>Only {@code rev-parse}, {@code ls-tree}, {@code cat-file} and {@code for-each-ref} are run. These read the object database: they do not touch
  * the index or working tree, and run no hooks, filters or diff drivers. Arguments never pass through a shell.
  */
 public final class GitBaselineReader {
@@ -103,6 +103,21 @@ public final class GitBaselineReader {
             return new Result.Found(reference, commit, path, text(content));
         } catch (GitException e) {
             return new Result.NotFound(e.failure);
+        }
+    }
+
+    /**
+     * Local branches and tags, newest first, in a form {@link #read} accepts. Blocks. Empty if they cannot be listed, which
+     * does not stop a reference being typed.
+     */
+    public List<String> references(Path file, BooleanSupplier cancelled) {
+        try {
+            // The short form keeps a heads/ or tags/ prefix when a branch and a tag share a name.
+            return text(run(file.toAbsolutePath().getParent(), cancelled, Failure.NOT_A_REPOSITORY, "for-each-ref",
+                    "--sort=-creatordate", "--count=1000", "--format=%(refname:short)", "refs/heads", "refs/tags"))
+                    .lines().filter(name -> !name.isBlank()).toList();
+        } catch (GitException e) {
+            return List.of();
         }
     }
 
