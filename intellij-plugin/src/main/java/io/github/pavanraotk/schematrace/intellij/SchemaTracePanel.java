@@ -5,7 +5,6 @@ import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationActivationListener;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Document;
@@ -20,6 +19,7 @@ import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.SimpleToolWindowPanel;
+import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VfsUtilCore;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -32,12 +32,14 @@ import com.intellij.ui.ColoredListCellRenderer;
 import com.intellij.ui.JBSplitter;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBScrollPane;
+import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.table.JBTable;
 import com.intellij.util.Alarm;
 import com.intellij.util.EnvironmentUtil;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.ui.JBFont;
 import com.intellij.util.ui.JBUI;
+import com.intellij.util.ui.UIUtil;
 import io.github.pavanraotk.schematrace.core.CompatibilityPolicy;
 import io.github.pavanraotk.schematrace.core.Direction;
 import io.github.pavanraotk.schematrace.core.HistoryResult;
@@ -53,6 +55,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -96,6 +99,9 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
     private final JBTable table = new JBTable(tableModel);
     private final DefaultListModel<Line> lineModel = new DefaultListModel<>();
     private final WrappingLineList lines = new WrappingLineList(lineModel);
+    private final DefaultListModel<Line> changeModel = new DefaultListModel<>();
+    private final WrappingLineList changes = new WrappingLineList(changeModel);
+    private final JBTabbedPane tabs = new JBTabbedPane();
 
     private final Alarm typing = new Alarm(Alarm.ThreadToUse.SWING_THREAD, this);
     /** Each run takes a new number. A run whose number is no longer current stops, and its result is dropped. */
@@ -178,15 +184,17 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
         }
         table.getEmptyText().setText("No versions checked");
         table.getSelectionModel().addListSelectionListener(e -> showLines());
-        lines.getEmptyText().setText("");
-        lines.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() == 2 && lines.getSelectedValue() != null) {
-                    navigate(lines.getSelectedValue());
+        for (WrappingLineList list : List.of(lines, changes)) {
+            list.getEmptyText().setText("");
+            list.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    if (e.getClickCount() == 2 && list.getSelectedValue() != null) {
+                        navigate(list.getSelectedValue());
+                    }
                 }
-            }
-        });
+            });
+        }
     }
 
     private JComponent buildContent() {
@@ -205,7 +213,15 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
 
         JBSplitter splitter = new JBSplitter(false, 0.5f);
         splitter.setFirstComponent(new JBScrollPane(table));
-        splitter.setSecondComponent(new JBScrollPane(lines));
+        JBLabel meaning = new JBLabel("Harmless: Avro can read it both ways and no known risk applies. Consumer code is not checked.");
+        meaning.setForeground(UIUtil.getContextHelpForeground());
+        meaning.setBorder(JBUI.Borders.empty(3, 6));
+        JPanel allChanges = new JPanel(new BorderLayout());
+        allChanges.add(new JBScrollPane(changes), BorderLayout.CENTER);
+        allChanges.add(meaning, BorderLayout.SOUTH);
+        tabs.addTab("Problems", new JBScrollPane(lines));
+        tabs.addTab("All Changes", allChanges);
+        splitter.setSecondComponent(tabs);
         JPanel content = new JPanel(new BorderLayout());
         content.add(header, BorderLayout.NORTH);
         content.add(splitter, BorderLayout.CENTER);
@@ -304,11 +320,12 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
         scopeLabel.setText(" ");
         table.setEnabled(false);
         lines.setEnabled(false);
+        changes.setEnabled(false);
     }
 
     private void start() {
         // The UI thread does not always hold the read lock, such as while the tool window is first opening.
-        String text = ReadAction.compute(() -> {
+        String text = ApplicationManager.getApplication().runReadAction((Computable<String>) () -> {
             Document document = candidate == null || !candidate.isValid()
                     ? null : FileDocumentManager.getInstance().getDocument(candidate);
             return document == null ? null : document.getText();
@@ -316,7 +333,7 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
         if (text == null) {
             outcome = null;
             tableModel.show(null);
-            lineModel.clear();
+            showLines();
             verdictLabel.setIcon(null);
             verdictLabel.setText("Open an .avsc file to check it");
             candidateLabel.setText("");
@@ -362,7 +379,7 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
         tableModel.show(checked);
         if (checked == null) {
             current = false;
-            lineModel.clear();
+            showLines();
             verdictLabel.setIcon(AllIcons.General.QuestionDialog);
             verdictLabel.setText("UNKNOWN: the check could not be completed. See the IDE log.");
             return;
@@ -370,6 +387,7 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
         current = true;
         table.setEnabled(true);
         lines.setEnabled(true);
+        changes.setEnabled(true);
         showControls(checked);
         showVerdict(checked.result());
         showLines();
@@ -462,17 +480,28 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
 
     private void showLines() {
         lineModel.clear();
+        changeModel.clear();
+        tabs.setTitleAt(0, "Problems");
+        tabs.setTitleAt(1, "All Changes");
         if (outcome == null) {
             return;
         }
         HistoryResult result = outcome.result();
+        List<Line> problems = new ArrayList<>();
         int selected = table.getSelectedRow();
         for (int i = 0; i < result.versions().size(); i++) {
             if (selected < 0 || selected == i) {
-                Line.of(result, i).forEach(lineModel::addElement);
+                problems.addAll(Line.of(result, i));
+                Line.changes(result, i).forEach(changeModel::addElement);
             }
         }
+        // What decides a FAIL comes first, whichever version it is about.
+        problems.stream().sorted(Comparator.comparing(line -> line.icon() != AllIcons.General.Error)).forEach(lineModel::addElement);
         lines.getEmptyText().setText(result.versions().isEmpty() ? "No versions checked" : "No problems found in the versions checked");
+        changes.getEmptyText().setText(result.versions().isEmpty()
+                ? "No versions checked" : "No changes to fields or types. Documentation and custom properties are not compared");
+        tabs.setTitleAt(0, "Problems (" + lineModel.size() + ")");
+        tabs.setTitleAt(1, "All Changes (" + changeModel.size() + ")");
     }
 
     /** Lines belong to the text that was checked, so navigation waits for an up-to-date result. */
@@ -549,6 +578,11 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
     @TestOnly
     List<Line> lines() {
         return java.util.Collections.list(lineModel.elements());
+    }
+
+    @TestOnly
+    List<Line> changes() {
+        return java.util.Collections.list(changeModel.elements());
     }
 
     @TestOnly

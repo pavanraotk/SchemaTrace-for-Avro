@@ -95,7 +95,7 @@ public class SchemaTracePanelTest extends BasePlatformTestCase {
     }
 
     public void testTransitivePolicyShowsEachVersion() throws Exception {
-        type(change("remove-currency"));
+        type(change("remove-currency").replace("\"scale\": 2", "\"scale\": 4"));
         panel.choosePolicy(CompatibilityPolicy.FORWARD_TRANSITIVE);
         await();
         assertEquals("No versions selected is not a pass", PolicyResult.Verdict.UNKNOWN, verdict());
@@ -109,6 +109,7 @@ public class SchemaTracePanelTest extends BasePlatformTestCase {
             rows.add(panel.table().getValueAt(row, 0) + " " + panel.table().getValueAt(row, 5));
         }
         assertEquals(List.of("v4 PASS", "v3 PASS", "v2 FAIL", "v1 FAIL"), rows);
+        assertTrue("The reason for the FAIL comes first", panel.lines().getFirst().text().startsWith("v2: FORWARD_TRANSITIVE"));
         for (String version : List.of("v4 (", "v3 (", "v2 (", "v1 (")) {
             assertTrue(panel.scope(), panel.scope().contains(version));
         }
@@ -126,6 +127,29 @@ public class SchemaTracePanelTest extends BasePlatformTestCase {
         assertEquals(PolicyResult.Verdict.PASS, verdict());
         assertTrue(panel.verdict(), panel.verdict().contains("1 semantic risk"));
         assertTrue(panel.lines().stream().anyMatch(line -> line.text().contains("Semantic risk at")));
+    }
+
+    public void testListsEveryChangeAndMarksHarmlessOnes() throws Exception {
+        panel.choosePolicy(CompatibilityPolicy.FORWARD);
+        type(change("add-merchant-id").replace("{\"name\": \"paymentId\"", "{\"name\": \"note\", \"type\": \"string\", \"default\": \"\"},\n"
+                + "    {\"name\": \"paymentId\""));
+        await();
+        assertEquals(PolicyResult.Verdict.PASS, verdict());
+        List<String> changes = panel.changes().stream().map(Line::text).toList();
+        assertEquals(changes.toString(), 2, changes.size());
+        assertTrue(changes.toString(), changes.get(0).startsWith("HEAD: Harmless. PaymentSettled.note: Field added with a default value."));
+        assertTrue(changes.toString(), changes.get(1).startsWith("HEAD: Breaks BACKWARD, which the policy does not require. "
+                + "PaymentSettled.merchantId: Field added without a default value."));
+
+        type(change("remove-reference"));
+        await();
+        Line removed = panel.changes().getFirst();
+        assertTrue(removed.text(), removed.text().startsWith("HEAD: Harmless. PaymentSettled.reference: Field removed."));
+        assertEquals("A removed field is only in the old version", Direction.FORWARD, removed.reader());
+
+        panel.chooseBaseline("no-such-tag");
+        await();
+        assertTrue("An unread version must not look unchanged", panel.changes().getFirst().text().contains("Unknown."));
     }
 
     public void testSaysWhenNothingHasChanged() throws Exception {

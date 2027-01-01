@@ -2,7 +2,7 @@
 
 Version 0.1.0 · Consolidates the original PRD with **Amendment 01** (1 January 2027). Changes from the amendment are marked
 **[A01]**. Product owner decisions made after the competitor trial are marked **[D1]**, and those made when the plan was approved
-(PR #2) are marked **[D2]** and listed in [decisions](#decisions).
+(PR #2) are marked **[D2]**, later ones **[D3]**, and listed in [decisions](#decisions).
 
 | Attribute | Detail |
 |---|---|
@@ -65,8 +65,7 @@ data engineers using Avro.
 policy verdict; version-by-version matrix; field-level explanations; source navigation; semantic risk warnings; shared policy file;
 live validation with stale-result protection.
 
-ST-004 was not in that list. Its risk warnings are P0; whether the full list of differences is too is an
-[open question](#open-question).
+The full list of schema differences (ST-004), with harmless changes marked, is also P0 **[D3]**.
 
 ### ST-001 Manual schema comparison
 
@@ -106,6 +105,15 @@ records and logical types.
 
 Keep differences separate from verdicts. A changed field is not always breaking, and a field that looks unchanged can be affected
 by a type it refers to.
+
+**[D3]** Mark each change with its effect, as answered by the Avro engine:
+
+- **Breaks BACKWARD and/or FORWARD**, saying so when the policy does not require that direction
+- **Semantic risk**: Avro accepts it, but a value can be read with a different meaning
+- **Harmless**: Avro accepts it both ways and no known risk applies. It says nothing about consumer code
+- **Effect unknown**: the engine could not answer. Never shown as harmless
+
+Changes to documentation and custom properties are not listed.
 
 ### ST-005 Human-readable explanations
 
@@ -320,7 +328,4 @@ Approved by the product owner on 1 January 2027 **[D2]**:
 Order of work: transitive policies in the core, with tests; a minimal IntelliJ workflow; a demonstration with the payments example;
 developer interviews; then the remaining P0 work, documentation and packaging.
 
-### Open question
-
-Is the full list of semantic differences (ST-004), such as every added or renamed field, still P0 for 0.1.0? The approved scope
-names risk warnings but not this list.
+Added afterwards on the same day **[D3]**: the full list of schema differences (ST-004) is P0, with harmless changes marked as such.

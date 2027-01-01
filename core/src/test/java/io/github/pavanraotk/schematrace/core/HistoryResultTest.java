@@ -20,7 +20,7 @@ class HistoryResultTest {
                     Verdict back = verdict(backward.charAt(i));
                     Verdict ahead = verdict(forward.charAt(i));
                     return new HistoryResult.Compared("v" + i,
-                            new Analysis(back, ahead, back.and(ahead), List.of(), List.of(), List.of(), "test"));
+                            new Analysis(back, ahead, back.and(ahead), List.of(), List.of(), List.of(), List.of(), "test"));
                 }).toList();
     }
 

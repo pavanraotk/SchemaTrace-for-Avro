@@ -51,6 +51,24 @@ class ExamplesTest {
 
     @ParameterizedTest(name = "{0}")
     @CsvSource({
+        "add-merchant-id,     merchantId,    BREAKING",
+        "remove-reference,    reference,     HARMLESS",
+        "remove-currency,     currency,      HARMLESS",
+        "remove-channel,      channel,       BREAKING",
+        "add-refunded-status, status,        BREAKING",
+        "widen-attempt,       attempt,       BREAKING",
+        "rename-amount,       settledAmount, BREAKING",
+        "change-amount-scale, amount,        RISK"
+    })
+    void proposedChangesAreListedAgainstTheLatestVersion(String change, String field, Difference.Effect effect) throws IOException {
+        List<Difference> differences = forward("history/v4.avsc", "changes/" + change + ".avsc").analysis().differences();
+        assertEquals(1, differences.size(), differences::toString);
+        assertEquals("PaymentSettled." + field, differences.getFirst().path());
+        assertEquals(effect, differences.getFirst().effect());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({
         "add-merchant-id,     PASS, ''",
         "remove-reference,    PASS, ''",
         "remove-currency,     FAIL, v1 v2",

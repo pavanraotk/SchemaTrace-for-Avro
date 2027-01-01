@@ -30,7 +30,7 @@ public enum CompatibilityPolicy {
         };
     }
 
-    boolean requires(Direction direction) {
+    public boolean requires(Direction direction) {
         return switch (this) {
             case BACKWARD, BACKWARD_TRANSITIVE -> direction == Direction.BACKWARD;
             case FORWARD, FORWARD_TRANSITIVE -> direction == Direction.FORWARD;

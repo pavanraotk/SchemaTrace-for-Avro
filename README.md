@@ -7,6 +7,7 @@ versions, and see whether the change is allowed.
 - All seven policies: `BACKWARD`, `FORWARD`, `FULL`, their `_TRANSITIVE` forms, and `NONE`
 - Compares with local Git branches, tags and commits. It never checks anything out or downloads anything
 - Shows a result for each version, explains which field breaks which readers, and links to the line
+- Lists every change and marks it as breaking, a semantic risk or harmless
 - Warns about changes Avro accepts but that alter meaning, such as a different decimal scale
 - Saves the policy to `schematrace.properties`, for the team to commit, only when you press **Save for Team**
 
