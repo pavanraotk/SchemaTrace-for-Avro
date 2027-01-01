@@ -1,14 +1,15 @@
 # Product requirements: SchemaTrace for Avro
 
 Version 0.1.0 · Consolidates the original PRD with **Amendment 01** (1 January 2027). Changes from the amendment are marked
-**[A01]**. Questions this raises are in [open decisions](#open-decisions); they have not been settled here.
+**[A01]**. Product owner decisions made after the competitor trial are marked **[D1]**. What is still unsettled is in
+[open decisions](#open-decisions).
 
 | Attribute | Detail |
 |---|---|
 | Platform | IntelliJ IDEA 2025.3+ |
 | Technology | Java 21, Gradle, IntelliJ Platform SDK |
 | Licence | Apache 2.0, free and open source |
-| Status | Conditional GO. Awaiting product review of the [feasibility spike](feasibility-spike.md) |
+| Status | Direction agreed: build on Git history **[D1]**. Plan under product owner review; plugin not started |
 
 ## 1. Vision
 
@@ -17,6 +18,10 @@ Version 0.1.0 · Consolidates the original PRD with **Amendment 01** (1 January 
 > Validate Avro schema changes against your team's required compatibility policy before committing, without leaving IntelliJ.
 
 It connects to no Kafka broker, Schema Registry or other external service.
+
+**[D1] Git is where old versions come from.** Developers do not keep old schema versions as separate files, so SchemaTrace compares
+with what is already in Git. This is also the clearest difference from the
+[two plugins tried](competitor-findings.md#hands-on-trial).
 
 ## 2. Problem
 
@@ -66,6 +71,8 @@ Select any two local `.avsc` files.
 - Both schemas parsed independently
 
 ### ST-002 Git baseline comparison
+
+**[D1]** The main workflow: open a schema, pick a Git reference, see the policy verdict.
 
 Compare the working schema with `HEAD`, a local branch, a tag or a commit.
 
@@ -145,6 +152,8 @@ While an `.avsc` file is edited:
 - Reanalyse when either side changes, with debouncing and cancellation
 - Never show an old result as current, and never block the UI thread
 - Always show exactly which baseline was used
+
+**[D1]** IntelliJ saves files automatically by default, so reading unsaved text is a correctness requirement, not a selling point.
 
 ### ST-012 Historical and transitive compatibility [A01]
 
@@ -285,6 +294,8 @@ meaningful feedback reports, and no known critical compatibility defects at rele
 
 ## Open decisions
 
-1. **Transitive checks.** The original PRD excluded them from 0.1.0; the amendment makes them P1. They are shown above as 0.2.0
-   until decided. The firsthand problem in section 2 depends on them: see [the spike](feasibility-spike.md#forward-alone-does-not-solve-the-stated-problem).
-2. **Where the policy is saved.** Personal to each developer, or in a project file the team can commit.
+1. **Proceed with the build** after reviewing this plan, and whether the five developer interviews in section 11 still come first.
+2. **Transitive checks.** The original PRD excluded them from 0.1.0; the amendment makes them P1. They are shown above as 0.2.0
+   until decided. The [recommendation](feasibility-spike.md#decisions-needed) is to bring them into 0.1.0 for selected Git references. The firsthand problem in section 2 depends on them: see [the spike](feasibility-spike.md#forward-alone-does-not-solve-the-stated-problem).
+3. **Comparing two local files (ST-001).** Still P0. If nobody keeps old versions as files, it could move to P1.
+4. **Where the policy is saved.** Personal to each developer, or in a project file the team can commit.

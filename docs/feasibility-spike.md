@@ -5,17 +5,20 @@
 > Updated the same day for [PRD Amendment 01](product-requirements.md), which makes the team's compatibility policy the centre of
 > the product.
 
-## Recommendation: technical GO, product decision needed
+## Recommendation: GO, built on Git history
 
-The engine, policy verdicts, source lines and safe Git baselines all work. The policy focus is a better product than a comparison
-tool, but [it is not unique](competitor-findings.md#policy-features-amendment-01): one new plugin sells saved policies and
-transitive checks. Proceed only if:
+The engine, policy verdicts, source lines and safe Git baselines all work. The
+[hands-on trial](competitor-findings.md#hands-on-trial) found a real gap, but a narrow one:
 
-1. **The two closest plugins are tried** with the supplied fixtures, and at least one important check fails in each.
-2. **The product leads with** the policy verdict against any Git reference, updating while you edit. No competitor advertises both.
-3. **The developer interviews** happen before the interface is built.
+- **Schema Evolution Guard for Kafka** already answers "would this break an older consumer?", including transitively, if every old
+  version is saved as a file. It has no Git baseline.
+- **Protobuf & Avro Schema Guard** has no transitive check, misses the decimal change, and shows COMPATIBLE when it has no baseline.
 
-If a competitor passes every check, stop. Full implementation has not started.
+Neither can use a branch, tag or commit as the baseline.
+
+**Product owner decision, 1 January 2027:** developers will not keep old versions as files, so SchemaTrace is built on Git. This is
+one experienced developer's view, not yet confirmed by interviews. The plugin has not been started; the remaining
+[decisions](#decisions-needed) come first.
 
 ## FORWARD alone does not solve the stated problem
 
@@ -117,7 +120,7 @@ Well inside the one-second target. Git and IDE overhead are not included.
 
 | Risk | Severity | Response |
 |---|---|---|
-| A competitor is already good enough | High | The trial above, before any more building |
+| A competitor is already good enough, or adds Git history | High | Lead with Git history, which neither tried plugin offers; release a small first version |
 | A PASS is taken as proof that consumers are safe | High | State the single baseline beside every verdict; decide on ST-012 |
 | Semantic diff disagrees with the engine | Medium | Keep them separate; only the engine sets a verdict |
 | Avro or Jackson conflicts with the IDE's own copy | Medium | Load the plugin and run Plugin Verifier first, before building the interface |
@@ -125,9 +128,11 @@ Well inside the one-second target. Git and IDE overhead are not included.
 
 ## Decisions needed
 
-1. **Proceed, pivot or stop**, after the trial. Recommendation: proceed with the positioning above if the trial supports it.
-2. **When to build transitive checks.** Recommendation: keep the MVP as it is, and make ST-012 the first addition rather than waiting
-   for a wider 0.2.0. If interviews confirm that unknown consumer versions are the main problem, bring it into 0.1.0.
+1. **Start the build?** The direction is agreed. Recommendation: start with one workflow, which is to open a schema, pick a Git
+   reference and see the policy verdict. Show that to interviewees rather than describing it.
+2. **When to build transitive checks.** Recommendation, changed after the trial: bring ST-012 into 0.1.0, limited to Git references
+   the user selects. A competitor already does this for files, and checking against release tags is the clearest difference. It
+   stays P1 and unbuilt until approved.
 3. **Where the policy is saved.** Recommendation: a project file the team can commit, because the policy belongs to the team. It would be
    IDE configuration, written only when you choose a policy. ConfigTrace's personal workspace storage is the alternative, but then every
    developer must choose correctly.
@@ -135,3 +140,4 @@ Well inside the one-second target. Git and IDE overhead are not included.
    Unknown, is more cautious but would hide an answer Avro does give.
 5. **Git access.** Recommendation: use the installed Git, as here, rather than depend on IntelliJ's Git plugin. That keeps the safety
    guarantees testable outside the IDE.
+6. **Comparing two local files (ST-001).** Recommendation: move it from P0 to P1, since old versions are not kept as files.
