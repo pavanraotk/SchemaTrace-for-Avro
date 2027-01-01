@@ -1,0 +1,90 @@
+# Tests, verifies and signs the plugin when a GitHub Release is published, attaches the signed ZIP to the
+# release, then publishes it to the JetBrains Marketplace.
+#
+# Tags: v0.1.1 goes to the stable channel, v0.2.0-beta.1 to the "beta" channel.
+# v0.1.0 is signed but not published: the Marketplace needs the very first version uploaded by hand.
+#
+# Needs these secrets in the jetbrains-marketplace environment of this repository:
+# PUBLISH_TOKEN, CERTIFICATE_CHAIN, PRIVATE_KEY, PRIVATE_KEY_PASSWORD. See docs/releasing.md.
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Sign and publish
+    runs-on: ubuntu-latest
+    environment: jetbrains-marketplace
+    permissions:
+      contents: write # attach the ZIP to the GitHub Release
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Read version from tag
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::The release tag must look like v1.2.3 or v1.2.3-beta.1"
+            exit 1
+          fi
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      - name: Check that the signing secrets exist
+        env:
+          CERTIFICATE_CHAIN: ${{ secrets.CERTIFICATE_CHAIN }}
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+          PRIVATE_KEY_PASSWORD: ${{ secrets.PRIVATE_KEY_PASSWORD }}
+        run: |
+          for name in CERTIFICATE_CHAIN PRIVATE_KEY PRIVATE_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Secret $name is missing from the jetbrains-marketplace environment"
+              exit 1
+            fi
+          done
+
+      # The verifier downloads several IDE versions; make room on the runner.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+
+      - name: Test and verify
+        run: ./gradlew test :intellij-plugin:verifyPlugin "-Pversion=$VERSION"
+
+      - name: Sign
+        env:
+          CERTIFICATE_CHAIN: ${{ secrets.CERTIFICATE_CHAIN }}
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+          PRIVATE_KEY_PASSWORD: ${{ secrets.PRIVATE_KEY_PASSWORD }}
+        run: ./gradlew :intellij-plugin:signPlugin "-Pversion=$VERSION"
+
+      - name: Attach the signed ZIP to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "intellij-plugin/build/distributions/SchemaTrace-Avro-$VERSION-signed.zip" --clobber
+
+      - name: Publish to the Marketplace
+        if: github.event.release.tag_name != 'v0.1.0'
+        env:
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+          CERTIFICATE_CHAIN: ${{ secrets.CERTIFICATE_CHAIN }}
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+          PRIVATE_KEY_PASSWORD: ${{ secrets.PRIVATE_KEY_PASSWORD }}
+        run: ./gradlew :intellij-plugin:publishPlugin "-Pversion=$VERSION"

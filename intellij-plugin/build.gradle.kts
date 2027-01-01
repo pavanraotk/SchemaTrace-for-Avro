@@ -52,6 +52,21 @@ intellijPlatform {
             recommended()
         }
     }
+
+    // Secrets come from the environment (GitHub Actions secrets in release.yml); never commit them.
+    signing {
+        certificateChain = providers.environmentVariable("CERTIFICATE_CHAIN")
+        privateKey = providers.environmentVariable("PRIVATE_KEY")
+        password = providers.environmentVariable("PRIVATE_KEY_PASSWORD")
+    }
+
+    publishing {
+        token = providers.environmentVariable("PUBLISH_TOKEN")
+        // 1.2.0 goes to the default (stable) channel; 1.2.0-beta.1 goes to the "beta" channel.
+        channels = provider {
+            listOf(project.version.toString().substringAfter('-', "").substringBefore('.').ifEmpty { "default" })
+        }
+    }
 }
 
 // Sandbox IDE that opens a project, such as one made by examples/create-demo-repo.sh:
@@ -62,7 +77,10 @@ intellijPlatformTesting {
     runIde {
         register("runIdeExample") {
             task {
-                args(exampleProject.map { listOf(it) }.getOrElse(emptyList()))
+                // Also opens the payments schema, if the project has it.
+                args(exampleProject.map { folder ->
+                    listOf(folder, "$folder/src/main/avro/PaymentSettled.avsc").filter { File(it).exists() }
+                }.getOrElse(emptyList()))
                 jvmArgumentProviders += CommandLineArgumentProvider {
                     listOf(
                         // Sandbox only: skip first-run dialogs so the example opens directly.
