@@ -44,12 +44,15 @@ This creates a separate repository, with a commit and tag for each version:
 
 ```bash
 examples/create-demo-repo.sh ../payments-demo
-./gradlew -q :git-adapter:installDist
 ```
 
-Make a change as a developer would, then check it:
+**In the plugin,** open the new folder with the command in the [main README](../README.md#try-it). Choose `FORWARD_TRANSITIVE`, select
+`v1` to `v4`, and edit the schema.
+
+**On the command line,** which checks one version at a time:
 
 ```bash
+./gradlew -q :git-adapter:installDist
 schematrace="$PWD/git-adapter/build/install/git-adapter/bin/git-adapter"
 cd ../payments-demo
 cp proposed-changes/remove-currency.avsc src/main/avro/PaymentSettled.avsc

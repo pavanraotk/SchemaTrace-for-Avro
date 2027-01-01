@@ -4,9 +4,12 @@ import io.github.pavanraotk.schematrace.core.ParseResult.Failed;
 import io.github.pavanraotk.schematrace.core.ParseResult.Parsed;
 import io.github.pavanraotk.schematrace.core.ReaderLocator.Located;
 import io.github.pavanraotk.schematrace.core.SourceTree.Node;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Properties;
 import java.util.Set;
 import org.apache.avro.AvroRuntimeException;
 import org.apache.avro.Schema;
@@ -32,24 +35,36 @@ public final class CompatibilityAnalyzer {
             unknown.add("Candidate: " + failed.message());
         }
         if (!(baseline instanceof Parsed base) || !(candidate instanceof Parsed changed)) {
-            return result(Verdict.UNKNOWN, Verdict.UNKNOWN, List.of(), List.of(), unknown);
+            return result(Verdict.UNKNOWN, Verdict.UNKNOWN, List.of(), new SchemaDiff.Result(List.of(), List.of()), unknown);
         }
         Set<Finding> findings = new LinkedHashSet<>();
         Verdict backward = check(Direction.BACKWARD, changed, base, findings, unknown);
         Verdict forward = check(Direction.FORWARD, base, changed, findings, unknown);
-        List<Warning> warnings = SemanticWarnings.find(base.schema(), changed.schema());
-        return result(backward, forward, List.copyOf(findings), warnings, unknown);
+        return result(backward, forward, List.copyOf(findings),
+                SchemaDiff.compare(base, changed, !unknown.isEmpty()), unknown);
     }
 
     private static Analysis result(
-            Verdict backward, Verdict forward, List<Finding> findings, List<Warning> warnings, List<String> unknown) {
+            Verdict backward, Verdict forward, List<Finding> findings, SchemaDiff.Result diff, List<String> unknown) {
         return new Analysis(
-                backward, forward, backward.and(forward), findings, warnings, List.copyOf(unknown), engineVersion());
+                backward, forward, backward.and(forward), findings, diff.warnings(), diff.differences(),
+                List.copyOf(unknown), engineVersion());
     }
 
-    /** Avro's jar manifest is lost if jars are merged, so say so rather than guess. */
+    /** Read from Avro's own jar. IDE class loaders can hide the manifest version, so its Maven metadata is the fallback. */
     private static String engineVersion() {
         String version = Schema.class.getPackage().getImplementationVersion();
+        if (version == null) {
+            try (InputStream metadata = Schema.class.getResourceAsStream("/META-INF/maven/org.apache.avro/avro/pom.properties")) {
+                if (metadata != null) {
+                    Properties properties = new Properties();
+                    properties.load(metadata);
+                    version = properties.getProperty("version");
+                }
+            } catch (IOException e) {
+                // Reported as unavailable below.
+            }
+        }
         return "Apache Avro " + (version == null ? "(version unavailable)" : version);
     }
 

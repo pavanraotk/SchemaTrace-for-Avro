@@ -45,7 +45,7 @@ class PolicyResultTest {
         ",         COMPATIBLE,   COMPATIBLE,   NOT_CONFIGURED"
     })
     void matchesTheAmendment(CompatibilityPolicy policy, Verdict backward, Verdict forward, PolicyResult.Verdict expected) {
-        Analysis analysis = new Analysis(backward, forward, backward.and(forward), List.of(), List.of(), List.of(), "test");
+        Analysis analysis = new Analysis(backward, forward, backward.and(forward), List.of(), List.of(), List.of(), List.of(), "test");
         assertEquals(expected, PolicyResult.evaluate(Optional.ofNullable(policy), analysis).verdict());
     }
 
@@ -123,7 +123,7 @@ class PolicyResultTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "forward", "FORWARD_TRANSITIVE", "junk"})
+    @ValueSource(strings = {"", "forward", "FORWARD_TRANSITIVES", "junk"})
     void anUnrecognisedSavedPolicyIsNotConfigured(String saved) {
         assertEquals(Optional.empty(), CompatibilityPolicy.parse(saved));
         assertEquals(Optional.empty(), CompatibilityPolicy.parse(null));

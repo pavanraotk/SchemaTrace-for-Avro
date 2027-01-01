@@ -17,8 +17,10 @@ The engine, policy verdicts, source lines and safe Git baselines all work. The
 Neither can use a branch, tag or commit as the baseline.
 
 **Product owner decision, 1 January 2027:** developers will not keep old versions as files, so SchemaTrace is built on Git. This is
-one experienced developer's view, not yet confirmed by interviews. The plugin has not been started; the remaining
-[decisions](#decisions-needed) come first.
+one experienced developer's view, not yet confirmed by interviews. The build was approved the same day, with the
+[decisions](#decisions) below.
+
+This document records the spike. Work done since then is in the [README](../README.md).
 
 ## FORWARD alone does not solve the stated problem
 
@@ -31,7 +33,7 @@ The amendment's problem is that producers do not know which versions their consu
 | `v2` to `v3`: `currency` is removed | PASS |
 | `v1` to `v3`: what a consumer still on `v1` experiences | **FAIL** |
 
-Every step follows the policy, and the oldest consumer still breaks. FORWARD_TRANSITIVE (ST-012) is what catches it, and it is P1.
+Every step follows the policy, and the oldest consumer still breaks. FORWARD_TRANSITIVE (ST-012) is what catches it, and it is now P0.
 
 FORWARD is still worth shipping, as it is the rule the organisation enforced. But the MVP must say "checked against this baseline
 only" beside every PASS, and must not be promoted as protecting unknown consumers. The prototype prints this already.
@@ -126,18 +128,13 @@ Well inside the one-second target. Git and IDE overhead are not included.
 | Avro or Jackson conflicts with the IDE's own copy | Medium | Load the plugin and run Plugin Verifier first, before building the interface |
 | Avro upgrades change verdicts | Low | Version is pinned and shown; the matrix must pass on upgrade |
 
-## Decisions needed
+## Decisions
 
-1. **Start the build?** The direction is agreed. Recommendation: start with one workflow, which is to open a schema, pick a Git
-   reference and see the policy verdict. Show that to interviewees rather than describing it.
-2. **When to build transitive checks.** Recommendation, changed after the trial: bring ST-012 into 0.1.0, limited to Git references
-   the user selects. A competitor already does this for files, and checking against release tags is the clearest difference. It
-   stays P1 and unbuilt until approved.
-3. **Where the policy is saved.** Recommendation: a project file the team can commit, because the policy belongs to the team. It would be
-   IDE configuration, written only when you choose a policy. ConfigTrace's personal workspace storage is the alternative, but then every
-   developer must choose correctly.
-4. **Logical type changes.** Recommendation: keep Avro's verdict and show a prominent warning beside it, even on PASS. The alternative,
-   Unknown, is more cautious but would hide an answer Avro does give.
-5. **Git access.** Recommendation: use the installed Git, as here, rather than depend on IntelliJ's Git plugin. That keeps the safety
-   guarantees testable outside the IDE.
-6. **Comparing two local files (ST-001).** Recommendation: move it from P0 to P1, since old versions are not kept as files.
+All six recommendations were approved on 1 January 2027; see the [requirements](product-requirements.md#decisions).
+
+1. **Start the build:** yes, with one Git workflow first and developer interviews alongside.
+2. **Transitive checks:** in 0.1.0, for Git references the user selects.
+3. **Where the policy is saved:** a project file the team can commit, written only on request.
+4. **Logical type changes:** keep Avro's verdict, with a prominent warning.
+5. **Git access:** the installed Git.
+6. **Comparing two local files:** P1.

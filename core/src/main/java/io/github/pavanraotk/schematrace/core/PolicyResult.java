@@ -30,9 +30,9 @@ public record PolicyResult(
         }
         CompatibilityPolicy required = policy.get();
         Verdict verdict = switch (required) {
-            case BACKWARD -> judge(analysis.backward());
-            case FORWARD -> judge(analysis.forward());
-            case FULL -> judge(analysis.full());
+            case BACKWARD, BACKWARD_TRANSITIVE -> judge(analysis.backward());
+            case FORWARD, FORWARD_TRANSITIVE -> judge(analysis.forward());
+            case FULL, FULL_TRANSITIVE -> judge(analysis.full());
             case NONE -> Verdict.NOT_ENFORCED;
         };
         List<Violation> violations = analysis.findings().stream()
@@ -51,7 +51,7 @@ public record PolicyResult(
     }
 
     private static String explain(CompatibilityPolicy policy, Finding finding) {
-        String direction = policy == CompatibilityPolicy.FULL
+        String direction = policy.requires(Direction.BACKWARD) && policy.requires(Direction.FORWARD)
                 ? " in the " + finding.direction().name().toLowerCase(Locale.ROOT) + " direction"
                 : "";
         String cause = finding.explanation();

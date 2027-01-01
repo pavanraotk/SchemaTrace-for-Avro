@@ -150,6 +150,17 @@ class GitBaselineReaderTest {
         assertInstanceOf(Found.class, reader.read(odd, "HEAD", () -> false));
     }
 
+    /** Git then prints BAD instead of a size. Newer versions do the same for a file a partial clone has not downloaded. */
+    @Test
+    void reportsAnObjectThatIsMissing() throws Exception {
+        String object = git(repository, "rev-parse", "HEAD:orders/src/main/avro/Order.avsc");
+        Path stored = repository.resolve(".git/objects").resolve(object.substring(0, 2)).resolve(object.substring(2));
+        stored.toFile().setWritable(true); // Windows does not delete read-only files.
+        Files.delete(stored);
+        assertEquals(Failure.UNREADABLE, failure(schema, "HEAD"));
+        assertEquals(V1, textAt("v1"));
+    }
+
     @Test
     void changesNothingInTheRepository() throws Exception {
         Files.writeString(schema, V1 + "\n"); // Uncommitted, and with a newer timestamp than the index has.
@@ -191,5 +202,21 @@ class GitBaselineReaderTest {
         // Proves the object really was missing and obtainable, so the reader declined to fetch it.
         assertEquals(V1, git(temp.resolve("partial"), "cat-file", "blob", "v1:orders/src/main/avro/Order.avsc"));
         assertNotNull(textAt("v1"));
+    }
+
+    @Test
+    void listsLocalBranchesAndTagsThatCanBeRead() throws Exception {
+        git(repository, "branch", "v1");
+        List<String> references = reader.references(schema, () -> false);
+        assertEquals(java.util.Set.of("main", "release/1.x", "heads/v1", "tags/v1"), java.util.Set.copyOf(references));
+        for (String reference : references) {
+            assertInstanceOf(Found.class, reader.read(schema, reference, () -> false), reference);
+        }
+        assertEquals(V1, assertInstanceOf(Found.class, reader.read(schema, "tags/v1", () -> false)).text());
+    }
+
+    @Test
+    void listsNothingOutsideARepository() {
+        assertEquals(List.of(), reader.references(temp.resolve("Order.avsc"), () -> false));
     }
 }
