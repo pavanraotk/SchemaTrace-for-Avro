@@ -184,4 +184,44 @@ class SchemaDiffTest {
             }
         };
     }
+
+    private static List<String> places(String baseline, String candidate) {
+        return analyze(baseline, candidate).differences().stream().map(each -> each.place().stream()
+                .map(step -> step.level() + " " + step.name() + (step.previousName() == null ? "" : " was " + step.previousName()))
+                .collect(Collectors.joining(" > "))).toList();
+    }
+
+    @Test
+    void placesEachChangeInTheStructureOfTheSchema() {
+        String note = field("note", "\"string\"", "\"\"");
+        String array = "{\"type\":\"array\",\"items\":%s}";
+        String map = "{\"type\":\"map\",\"values\":%s}";
+        String line = named("Line", ID);
+        String newLine = named("Line", ID, note);
+        assertEquals(List.of("ROOT Order > FIELD lines > ITEMS [] > FIELD note"),
+                places(record(field("lines", array.formatted(line))), record(field("lines", array.formatted(newLine)))));
+        assertEquals(List.of("ROOT Order > FIELD lines > VALUES {} > FIELD note"),
+                places(record(field("lines", map.formatted(line))), record(field("lines", map.formatted(newLine)))));
+        assertEquals(List.of("ROOT Order > FIELD line > FIELD note"),
+                places(record(field("line", "[\"null\"," + line + "]")), record(field("line", "[\"null\"," + newLine + "]"))),
+                "A nullable type adds no level");
+        String renamed = "{\"name\":\"item\",\"aliases\":[\"line\"],\"type\":" + newLine + "}";
+        assertTrue(places(record(field("line", line)), record(renamed)).contains("ROOT Order > FIELD item was line > FIELD note"));
+    }
+
+    @Test
+    void tellsTheTypesOfAUnionApart() {
+        String union = "[" + named("Card", ID) + "," + named("Bank", ID) + "]";
+        String note = field("note", "\"string\"", "\"\"");
+        String changed = "[" + named("Card", ID, note) + "," + named("Bank", ID, note) + "]";
+        assertEquals(List.of("ROOT Order > FIELD method > BRANCH Card > FIELD note", "ROOT Order > FIELD method > BRANCH Bank > FIELD note"),
+                places(record(field("method", union)), record(field("method", changed))));
+    }
+
+    @Test
+    void placesChangesInARecursiveTypeOnce() {
+        String child = field("child", "[\"null\",\"Order\"]", "null");
+        assertEquals(List.of("ROOT Order > FIELD note"),
+                places(record(ID, child), record(ID, child, field("note", "\"string\"", "\"\""))));
+    }
 }

@@ -57,7 +57,7 @@ final class WrappingLineList extends JBList<Line> {
         public Component getListCellRendererComponent(
                 JList<? extends Line> list, Line line, int index, boolean selected, boolean hasFocus) {
             setBackground(selected ? list.getSelectionBackground() : list.getBackground());
-            icon.setIcon(line.icon());
+            icon.setIcon(line.category().icon);
             icon.setEnabled(list.isEnabled());
             text.setFont(list.getFont());
             text.setEnabled(list.isEnabled());
@@ -65,7 +65,7 @@ final class WrappingLineList extends JBList<Line> {
             text.setText(line.text().replaceAll("\\R", " "));
             getAccessibleContext().setAccessibleName(text.getText());
             // The preferred height of a wrapping text area depends on its current width.
-            int used = line.icon().getIconWidth() + JBUI.scale(6 + 12);
+            int used = line.category().icon.getIconWidth() + JBUI.scale(6 + 12);
             text.setSize(list.getWidth() > used ? list.getWidth() - used : Short.MAX_VALUE, Short.MAX_VALUE);
             return this;
         }

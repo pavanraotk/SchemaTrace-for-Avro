@@ -246,7 +246,7 @@ class GitBaselineReaderTest {
         assertEquals(java.util.Set.of(), found.gaps());
         assertEquals(List.of("v1", "same-schema-as-second"), labels());
         for (var version : found.versions()) {
-            Found read = assertInstanceOf(Found.class, reader.read(schema, version, () -> false));
+            Found read = assertInstanceOf(Found.class, reader.read(schema, List.of(version), () -> false).getFirst());
             assertEquals(textAt(version.label()), read.text());
             assertEquals(git(repository, "rev-parse", version.label() + "^{commit}"), version.commit());
         }
@@ -274,6 +274,33 @@ class GitBaselineReaderTest {
         commit("hotfix");
         git(repository, "tag", "v1.0.1");
         assertEquals(List.of(merge, second, "v1", "v1.0.1"), labels());
+    }
+
+    @Test
+    void readsManyVersionsInOrderAndReportsTheOnesItCannotRead() throws Exception {
+        List<String> texts = new ArrayList<>(List.of(V2, V1));
+        for (int i = 0; i < 40; i++) {
+            // Line breaks, other scripts and text that looks like Git's own output must not confuse the reader.
+            String text = V2.replace("currency", "field" + i) + "\n// é 漢 " + i + " blob 12\n" + "\n".repeat(i % 3);
+            texts.addFirst(text);
+            Files.writeString(schema, text);
+            commit("version " + i);
+        }
+        var listed = assertInstanceOf(GitBaselineReader.History.Listed.class, reader.history(schema, () -> false));
+        assertEquals(texts, reader.read(schema, listed.versions(), () -> false).stream().map(each -> ((Found) each).text()).toList());
+
+        var gone = new GitBaselineReader.Version("gone", "0".repeat(40), "1".repeat(40), 10);
+        var large = new GitBaselineReader.Version("large", "0".repeat(40), "1".repeat(40), GitBaselineReader.MAX_BYTES + 1L);
+        var first = listed.versions().getFirst();
+        List<GitBaselineReader.Result> read = reader.read(schema, List.of(first, gone, first, large, first), () -> false);
+        assertEquals(new NotFound(Failure.UNREADABLE), read.get(1));
+        assertEquals(new NotFound(Failure.TOO_LARGE), read.get(3));
+        for (int i : List.of(0, 2, 4)) {
+            assertEquals(texts.getFirst(), assertInstanceOf(Found.class, read.get(i)).text());
+        }
+        assertEquals(List.of(new NotFound(Failure.CANCELLED), new NotFound(Failure.CANCELLED)),
+                reader.read(schema, listed.versions().subList(0, 2), () -> true));
+        assertEquals(List.of(), reader.read(schema, List.of(), () -> false));
     }
 
     @Test
@@ -329,5 +356,74 @@ class GitBaselineReaderTest {
     void listsNoHistoryOutsideARepository() throws Exception {
         Path outside = Files.writeString(Files.createDirectory(temp.resolve("plain")).resolve("Order.avsc"), V1);
         assertEquals(new GitBaselineReader.History.Failed(Failure.NOT_A_REPOSITORY), reader.history(outside, () -> false));
+    }
+
+    /** What Java reports for a process that has ended can be unrelated programs, so it must not even be asked. */
+    @Test
+    void neverLooksForChildrenOfAProcessThatHasEnded() throws Exception {
+        Process ended = new ProcessBuilder(GIT.toString(), "--version").redirectErrorStream(true).start();
+        ended.getInputStream().readAllBytes();
+        ended.waitFor();
+        GitBaselineReader.stop(new ProcessView(ended) {
+            @Override
+            public Stream<ProcessHandle> descendants() {
+                throw new AssertionError("asked for the children of a process that has ended");
+            }
+        });
+    }
+
+    @Test
+    void stopsOnlyWhatARunningProcessStarted() throws Exception {
+        // Waits for input that never comes.
+        Process running = new ProcessBuilder(GIT.toString(), "hash-object", "--stdin").start();
+        Process child = new ProcessBuilder(GIT.toString(), "hash-object", "--stdin").start();
+        try {
+            ProcessHandle olderProgram = ProcessHandle.current();
+            GitBaselineReader.stop(new ProcessView(running) {
+                @Override
+                public Stream<ProcessHandle> descendants() {
+                    return Stream.of(new Untouchable(olderProgram), child.toHandle());
+                }
+            });
+            org.junit.jupiter.api.Assertions.assertTrue(running.waitFor(10, java.util.concurrent.TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertTrue(child.waitFor(10, java.util.concurrent.TimeUnit.SECONDS));
+        } finally {
+            running.destroyForcibly();
+            child.destroyForcibly();
+        }
+    }
+
+    /** A real process whose children a test can replace. */
+    private static class ProcessView extends Process {
+        private final Process real;
+
+        ProcessView(Process real) {
+            this.real = real;
+        }
+
+        @Override public java.io.OutputStream getOutputStream() { return real.getOutputStream(); }
+        @Override public java.io.InputStream getInputStream() { return real.getInputStream(); }
+        @Override public java.io.InputStream getErrorStream() { return real.getErrorStream(); }
+        @Override public int waitFor() throws InterruptedException { return real.waitFor(); }
+        @Override public int exitValue() { return real.exitValue(); }
+        @Override public void destroy() { real.destroy(); }
+        @Override public Process destroyForcibly() { return real.destroyForcibly(); }
+        @Override public boolean isAlive() { return real.isAlive(); }
+        @Override public ProcessHandle.Info info() { return real.info(); }
+    }
+
+    /** Stands for a program that was running before Git started. */
+    private record Untouchable(ProcessHandle real) implements ProcessHandle {
+        @Override public long pid() { return real.pid(); }
+        @Override public java.util.Optional<ProcessHandle> parent() { return real.parent(); }
+        @Override public Stream<ProcessHandle> children() { return real.children(); }
+        @Override public Stream<ProcessHandle> descendants() { return real.descendants(); }
+        @Override public Info info() { return real.info(); }
+        @Override public java.util.concurrent.CompletableFuture<ProcessHandle> onExit() { return real.onExit(); }
+        @Override public boolean supportsNormalTermination() { return false; }
+        @Override public boolean destroy() { throw new AssertionError("stopped an unrelated program"); }
+        @Override public boolean destroyForcibly() { throw new AssertionError("stopped an unrelated program"); }
+        @Override public boolean isAlive() { return true; }
+        @Override public int compareTo(ProcessHandle other) { return real.compareTo(other); }
     }
 }

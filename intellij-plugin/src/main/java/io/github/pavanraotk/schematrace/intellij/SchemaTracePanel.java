@@ -3,6 +3,11 @@ package io.github.pavanraotk.schematrace.intellij;
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.actionSystem.ActionToolbar;
+import com.intellij.openapi.actionSystem.ActionUpdateThread;
+import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.application.ApplicationActivationListener;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.command.WriteCommandAction;
@@ -16,6 +21,8 @@ import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileEditorManagerEvent;
 import com.intellij.openapi.fileEditor.FileEditorManagerListener;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
+import com.intellij.openapi.project.DumbAwareAction;
+import com.intellij.openapi.project.DumbAwareToggleAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.SimpleToolWindowPanel;
@@ -29,7 +36,9 @@ import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
 import com.intellij.openapi.wm.IdeFrame;
 import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.ui.ColoredListCellRenderer;
+import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.JBSplitter;
+import com.intellij.ui.SearchTextField;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTabbedPane;
@@ -48,6 +57,7 @@ import io.github.pavanraotk.schematrace.core.PolicyResult;
 import io.github.pavanraotk.schematrace.git.GitBaselineReader;
 import io.github.pavanraotk.schematrace.git.GitExecutable;
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.FlowLayout;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -81,6 +91,10 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
     private static final int TYPING_PAUSE_MS = 300;
     /** More than this would not fit on a line. The table names every version in any case. */
     private static final int MAX_NAMED_VERSIONS = 6;
+    /** Each wrapped line is measured on the UI thread, and hundreds of versions can have many thousands of them. */
+    private static final int MAX_LINES = 500;
+    private static final String SCOPE_NOTICE = "Covers Avro compatibility with the listed Git versions only, not Schema Registry "
+            + "history, the versions your consumers run or application code. Semantic risks are SchemaTrace's own checks.";
 
     private final Project project;
     private final VirtualFile projectFolder;
@@ -95,7 +109,10 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
     private final JBLabel candidateLabel = plainLabel();
     private final JBLabel verdictLabel = plainLabel();
     private final JBLabel directionsLabel = plainLabel();
-    private final JBLabel scopeLabel = plainLabel();
+    private final WrappingText scopeLabel = new WrappingText();
+    private final JBLabel fallbackLabel = new JBLabel(AllIcons.General.Warning);
+    private final WrappingText fallbackText = new WrappingText();
+    private final JPanel fallback = new JPanel(new BorderLayout());
     private JPanel policyRow;
     private JPanel versionsRow;
     private final VersionTableModel tableModel = new VersionTableModel();
@@ -104,6 +121,9 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
     private final WrappingLineList lines = new WrappingLineList(lineModel);
     private final DefaultListModel<Line> changeModel = new DefaultListModel<>();
     private final WrappingLineList changes = new WrappingLineList(changeModel);
+    private final ChangeTree changeTree = new ChangeTree();
+    private final JPanel changeViews = new JPanel(new CardLayout());
+    private final SearchTextField search = new SearchTextField(false);
     private final JBTabbedPane tabs = new JBTabbedPane();
 
     private final Alarm typing = new Alarm(Alarm.ThreadToUse.SWING_THREAD, this);
@@ -203,6 +223,22 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
                 }
             });
         }
+        changeTree.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                Line line = ChangeTree.lineAt(changeTree.getPathForLocation(e.getX(), e.getY()));
+                if (e.getClickCount() == 2 && line != null) {
+                    navigate(line);
+                }
+            }
+        });
+        search.getTextEditor().getEmptyText().setText("Search field paths");
+        search.addDocumentListener(new DocumentAdapter() {
+            @Override
+            protected void textChanged(@NotNull javax.swing.event.DocumentEvent e) {
+                showLines();
+            }
+        });
     }
 
     private JComponent buildContent() {
@@ -217,27 +253,96 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
         header.add(versionsRow);
         header.add(row(verdictLabel));
         header.add(row(directionsLabel));
-        header.add(row(scopeLabel));
+        fallbackLabel.setBorder(JBUI.Borders.emptyLeft(8));
+        fallbackText.setText("This repository has no main or master branch, so what you have checked out (HEAD) was used instead. "
+                + "Commits on your own branch then count as earlier versions. Choose the versions yourself to avoid that.");
+        fallback.add(fallbackLabel, BorderLayout.WEST);
+        fallback.add(fallbackText, BorderLayout.CENTER);
+        fallback.setAlignmentX(LEFT_ALIGNMENT);
+        fallback.setVisible(false);
+        header.add(fallback);
+        header.add(scopeLabel);
 
         JBSplitter splitter = new JBSplitter(false, 0.5f);
         splitter.setFirstComponent(new JBScrollPane(table));
-        JBLabel meaning = new JBLabel("Harmless: Avro can read it both ways and no known risk applies. Consumer code is not checked.");
-        meaning.setForeground(UIUtil.getContextHelpForeground());
-        meaning.setBorder(JBUI.Borders.empty(3, 6));
-        JPanel allChanges = new JPanel(new BorderLayout());
-        allChanges.add(new JBScrollPane(changes), BorderLayout.CENTER);
-        allChanges.add(meaning, BorderLayout.SOUTH);
+        changeViews.add(new JBScrollPane(changes), Boolean.FALSE.toString());
+        changeViews.add(new JBScrollPane(changeTree), Boolean.TRUE.toString());
         tabs.addTab("Problems", new JBScrollPane(lines));
-        tabs.addTab("All Changes", allChanges);
-        splitter.setSecondComponent(tabs);
+        tabs.addTab("All Changes", changeViews);
+        tabs.setToolTipTextAt(1, "A type used in several places is listed once, where it first appears");
+        JPanel details = new JPanel(new BorderLayout());
+        JPanel controls = new JPanel(new BorderLayout());
+        controls.add(search, BorderLayout.CENTER);
+        controls.add(changesToolbar(), BorderLayout.EAST);
+        details.add(controls, BorderLayout.NORTH);
+        details.add(tabs, BorderLayout.CENTER);
+        splitter.setSecondComponent(details);
+        WrappingText notice = new WrappingText();
+        notice.setText(SCOPE_NOTICE);
+        notice.setForeground(UIUtil.getContextHelpForeground());
         JPanel content = new JPanel(new BorderLayout());
         content.add(header, BorderLayout.NORTH);
+        content.add(notice, BorderLayout.SOUTH);
         content.add(splitter, BorderLayout.CENTER);
         return content;
     }
 
+    private JComponent changesToolbar() {
+        DefaultActionGroup group = new DefaultActionGroup();
+        group.add(new DumbAwareToggleAction("Group by Schema Structure",
+                "Show each change inside the records, arrays, maps and unions around it", AllIcons.Actions.ShowAsTree) {
+            @Override
+            public boolean isSelected(@NotNull AnActionEvent e) {
+                return settings.groupByStructure();
+            }
+
+            @Override
+            public void setSelected(@NotNull AnActionEvent e, boolean selected) {
+                groupByStructure(selected);
+                tabs.setSelectedIndex(1); // The only tab it affects.
+            }
+
+            @Override
+            public @NotNull ActionUpdateThread getActionUpdateThread() {
+                return ActionUpdateThread.EDT;
+            }
+        });
+        group.add(treeAction("Expand All", AllIcons.Actions.Expandall, changeTree::expandAll));
+        group.add(treeAction("Collapse All", AllIcons.Actions.Collapseall, changeTree::collapseAll));
+        ActionToolbar toolbar = ActionManager.getInstance().createActionToolbar("SchemaTrace", group, true);
+        toolbar.setTargetComponent(this);
+        return toolbar.getComponent();
+    }
+
+    private DumbAwareAction treeAction(String text, Icon icon, Runnable action) {
+        return new DumbAwareAction(text, null, icon) {
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent e) {
+                action.run();
+            }
+
+            @Override
+            public void update(@NotNull AnActionEvent e) {
+                // During a search every group is open and stays open.
+                e.getPresentation().setEnabled(settings.groupByStructure() && query().isEmpty());
+            }
+
+            @Override
+            public @NotNull ActionUpdateThread getActionUpdateThread() {
+                return ActionUpdateThread.EDT;
+            }
+        };
+    }
+
+    /** Changes only how the result is shown, and is remembered for this project. */
+    void groupByStructure(boolean group) {
+        settings.setGroupByStructure(group);
+        showLines();
+    }
+
     private static JPanel row(JComponent... components) {
         JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), JBUI.scale(2)));
+        row.setAlignmentX(LEFT_ALIGNMENT);
         for (JComponent component : components) {
             row.add(component);
         }
@@ -281,7 +386,7 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
                         || candidate != null && candidate.equals(event.getFile()))) {
                     refresh();
                 } else if (events.stream().anyMatch(event -> movesReference(event.getPath()))) {
-                    recheckQuietly();
+                    recheck();
                 }
             }
         });
@@ -289,7 +394,7 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
                 .subscribe(ApplicationActivationListener.TOPIC, new ApplicationActivationListener() {
                     @Override
                     public void applicationActivated(@NotNull IdeFrame frame) {
-                        recheckQuietly();
+                        recheck();
                     }
                 });
     }
@@ -304,9 +409,14 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
         return file.isInLocalFileSystem() && !file.isDirectory() && "avsc".equalsIgnoreCase(file.getExtension());
     }
 
-    /** For events that may have changed nothing: keeps the result on screen unless the new one differs. */
-    private void recheckQuietly() {
-        if (!disposed && current && typing.isEmpty()) {
+    /**
+     * For events that may have moved a Git reference. The old verdict is taken down at once, since it may no longer hold. A check
+     * that is already running starts again, since it may have read the reference before it moved.
+     */
+    void recheck() {
+        if (!disposed && candidate != null) {
+            markOutOfDate();
+            verdictLabel.setText("Rechecking…");
             start();
         }
     }
@@ -326,12 +436,15 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
         verdictLabel.setText("Checking…");
         directionsLabel.setText(" ");
         scopeLabel.setText(" ");
+        fallback.setVisible(false);
         table.setEnabled(false);
         lines.setEnabled(false);
         changes.setEnabled(false);
+        changeTree.setEnabled(false);
     }
 
     private void start() {
+        typing.cancelAllRequests(); // This run reads the latest text anyway.
         // The UI thread does not always hold the read lock, such as while the tool window is first opening.
         String text = ApplicationManager.getApplication().runReadAction((Computable<String>) () -> {
             Document document = candidate == null || !candidate.isValid()
@@ -380,11 +493,11 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
     }
 
     private void show(@Nullable Check.Outcome checked) {
-        if (current && checked != null && checked.equals(outcome)) {
-            return;
-        }
+        boolean same = checked != null && checked.equals(outcome);
         outcome = checked;
-        tableModel.show(checked);
+        if (!same) { // Otherwise the selected version and the scroll position stay as they are.
+            tableModel.show(checked);
+        }
         if (checked == null) {
             current = false;
             showLines();
@@ -396,9 +509,13 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
         table.setEnabled(true);
         lines.setEnabled(true);
         changes.setEnabled(true);
+        changeTree.setEnabled(true);
         showControls(checked);
         showVerdict(checked.result());
-        showLines();
+        fallback.setVisible(checked.noMainBranch());
+        if (!same) {
+            showLines();
+        }
     }
 
     private void showControls(Check.Outcome checked) {
@@ -503,30 +620,47 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
                 ? source.reference() : source.reference() + " (" + Words.shortCommit(source.commit()) + ")";
     }
 
+    private String query() {
+        return search.getText().trim();
+    }
+
+    /** A search narrows the lines only. The verdict, the table and the group summaries always cover everything. */
     private void showLines() {
-        lineModel.clear();
-        changeModel.clear();
-        tabs.setTitleAt(0, "Problems");
-        tabs.setTitleAt(1, "All Changes");
-        if (outcome == null) {
-            return;
-        }
-        HistoryResult result = outcome.result();
+        boolean structure = settings.groupByStructure();
+        ((CardLayout) changeViews.getLayout()).show(changeViews, String.valueOf(structure));
         List<Line> problems = new ArrayList<>();
+        List<Line> differences = new ArrayList<>();
+        HistoryResult result = outcome == null ? null : outcome.result();
         int selected = table.getSelectedRow();
-        for (int i = 0; i < result.versions().size(); i++) {
+        for (int i = 0; result != null && i < result.versions().size(); i++) {
             if (selected < 0 || selected == i) {
                 problems.addAll(Line.of(result, i));
-                Line.changes(result, i).forEach(changeModel::addElement);
+                differences.addAll(Line.changes(result, i));
             }
         }
         // What decides a FAIL comes first, whichever version it is about.
-        problems.stream().sorted(Comparator.comparing(line -> line.icon() != AllIcons.General.Error)).forEach(lineModel::addElement);
-        lines.getEmptyText().setText(result.versions().isEmpty() ? "No versions checked" : "No problems found in the versions checked");
-        changes.getEmptyText().setText(result.versions().isEmpty()
-                ? "No versions checked" : "No changes to fields or types. Documentation and custom properties are not compared");
-        tabs.setTitleAt(0, "Problems (" + lineModel.size() + ")");
-        tabs.setTitleAt(1, "All Changes (" + changeModel.size() + ")");
+        problems.sort(Comparator.comparing(line -> line.category() != Line.Category.VIOLATION));
+        fill(lineModel, lines, 0, "Problems", problems, "No problems found in the versions checked");
+        fill(changeModel, changes, 1, "All Changes", differences,
+                "No changes to fields or types. Documentation and custom properties are not compared");
+        changeTree.getEmptyText().setText(changes.getEmptyText().getText());
+        changeTree.show(structure ? differences : List.of(), version -> outcome.result().versions().get(version).label(), query());
+    }
+
+    private void fill(DefaultListModel<Line> model, WrappingLineList list, int tab, String title, List<Line> all, String whenNone) {
+        List<Line> found = all.stream().filter(line -> line.matches(query())).toList();
+        List<Line> shown = new ArrayList<>(found.subList(0, Math.min(MAX_LINES, found.size())));
+        if (shown.size() < found.size()) {
+            String more = (found.size() - shown.size()) + " more are not shown. Select a version in the table, or search for a field.";
+            shown.add(new Line(Line.Category.OTHER_BREAK, more, more, null, List.of(), 0, null, null));
+        }
+        model.clear();
+        model.addAll(shown);
+        boolean none = outcome == null || outcome.result().versions().isEmpty();
+        list.getEmptyText().setText(outcome == null ? "" : none ? "No versions checked" : all.isEmpty() ? whenNone
+                : "None of the " + all.size() + " lines here is about a field path containing “" + query() + "”");
+        tabs.setTitleAt(tab, outcome == null ? title
+                : title + " (" + (found.size() == all.size() ? "" : found.size() + " of ") + all.size() + ")");
     }
 
     /** Lines belong to the text that was checked, so navigation waits for an up-to-date result. */
@@ -608,6 +742,26 @@ final class SchemaTracePanel extends SimpleToolWindowPanel implements Disposable
     @TestOnly
     List<Line> changes() {
         return java.util.Collections.list(changeModel.elements());
+    }
+
+    @TestOnly
+    ChangeTree changeTree() {
+        return changeTree;
+    }
+
+    @TestOnly
+    SearchTextField search() {
+        return search;
+    }
+
+    @TestOnly
+    String tabTitle(int tab) {
+        return tabs.getTitleAt(tab);
+    }
+
+    @TestOnly
+    boolean fallbackShown() {
+        return fallback.isVisible();
     }
 
     @TestOnly
