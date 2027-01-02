@@ -25,6 +25,7 @@
     <change-notes><![CDATA[
     <p><b>0.1.1</b></p>
     <ul>
+      <li>Fixed: on Windows, finishing a Git command could stop unrelated programs.</li>
       <li>Search problems and changes by field path.</li>
       <li>Group changes by the schema's own structure. Closed groups show what they contain.</li>
       <li>The verdict is taken down while it is rechecked after a commit, a new tag or a branch switch.</li>

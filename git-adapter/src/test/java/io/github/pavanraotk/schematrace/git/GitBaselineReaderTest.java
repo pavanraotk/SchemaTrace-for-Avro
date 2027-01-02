@@ -357,4 +357,73 @@ class GitBaselineReaderTest {
         Path outside = Files.writeString(Files.createDirectory(temp.resolve("plain")).resolve("Order.avsc"), V1);
         assertEquals(new GitBaselineReader.History.Failed(Failure.NOT_A_REPOSITORY), reader.history(outside, () -> false));
     }
+
+    /** What Java reports for a process that has ended can be unrelated programs, so it must not even be asked. */
+    @Test
+    void neverLooksForChildrenOfAProcessThatHasEnded() throws Exception {
+        Process ended = new ProcessBuilder(GIT.toString(), "--version").redirectErrorStream(true).start();
+        ended.getInputStream().readAllBytes();
+        ended.waitFor();
+        GitBaselineReader.stop(new ProcessView(ended) {
+            @Override
+            public Stream<ProcessHandle> descendants() {
+                throw new AssertionError("asked for the children of a process that has ended");
+            }
+        });
+    }
+
+    @Test
+    void stopsOnlyWhatARunningProcessStarted() throws Exception {
+        // Waits for input that never comes.
+        Process running = new ProcessBuilder(GIT.toString(), "hash-object", "--stdin").start();
+        Process child = new ProcessBuilder(GIT.toString(), "hash-object", "--stdin").start();
+        try {
+            ProcessHandle olderProgram = ProcessHandle.current();
+            GitBaselineReader.stop(new ProcessView(running) {
+                @Override
+                public Stream<ProcessHandle> descendants() {
+                    return Stream.of(new Untouchable(olderProgram), child.toHandle());
+                }
+            });
+            org.junit.jupiter.api.Assertions.assertTrue(running.waitFor(10, java.util.concurrent.TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertTrue(child.waitFor(10, java.util.concurrent.TimeUnit.SECONDS));
+        } finally {
+            running.destroyForcibly();
+            child.destroyForcibly();
+        }
+    }
+
+    /** A real process whose children a test can replace. */
+    private static class ProcessView extends Process {
+        private final Process real;
+
+        ProcessView(Process real) {
+            this.real = real;
+        }
+
+        @Override public java.io.OutputStream getOutputStream() { return real.getOutputStream(); }
+        @Override public java.io.InputStream getInputStream() { return real.getInputStream(); }
+        @Override public java.io.InputStream getErrorStream() { return real.getErrorStream(); }
+        @Override public int waitFor() throws InterruptedException { return real.waitFor(); }
+        @Override public int exitValue() { return real.exitValue(); }
+        @Override public void destroy() { real.destroy(); }
+        @Override public Process destroyForcibly() { return real.destroyForcibly(); }
+        @Override public boolean isAlive() { return real.isAlive(); }
+        @Override public ProcessHandle.Info info() { return real.info(); }
+    }
+
+    /** Stands for a program that was running before Git started. */
+    private record Untouchable(ProcessHandle real) implements ProcessHandle {
+        @Override public long pid() { return real.pid(); }
+        @Override public java.util.Optional<ProcessHandle> parent() { return real.parent(); }
+        @Override public Stream<ProcessHandle> children() { return real.children(); }
+        @Override public Stream<ProcessHandle> descendants() { return real.descendants(); }
+        @Override public Info info() { return real.info(); }
+        @Override public java.util.concurrent.CompletableFuture<ProcessHandle> onExit() { return real.onExit(); }
+        @Override public boolean supportsNormalTermination() { return false; }
+        @Override public boolean destroy() { throw new AssertionError("stopped an unrelated program"); }
+        @Override public boolean destroyForcibly() { throw new AssertionError("stopped an unrelated program"); }
+        @Override public boolean isAlive() { return true; }
+        @Override public int compareTo(ProcessHandle other) { return real.compareTo(other); }
+    }
 }

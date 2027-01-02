@@ -8,6 +8,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -423,9 +424,27 @@ public final class GitBaselineReader {
         } catch (IOException | CompletionException e) {
             throw new GitException(Failure.UNREADABLE);
         } finally {
-            process.descendants().forEach(ProcessHandle::destroyForcibly);
-            process.destroyForcibly();
+            stop(process);
         }
+    }
+
+    /**
+     * Stops Git and anything it started, if it is still running. Once a process has ended, its number says nothing: Windows
+     * reuses numbers, and remembers a parent's number after the parent is gone. Java would then report unrelated programs,
+     * whose dead parent once had this number, as descendants.
+     */
+    static void stop(Process process) {
+        Instant started = process.info().startInstant().orElse(null);
+        if (!process.isAlive()) {
+            return;
+        }
+        if (started != null) {
+            // Checked again here, because Git may end at any moment.
+            process.descendants()
+                    .filter(child -> child.info().startInstant().map(each -> !each.isBefore(started)).orElse(false))
+                    .forEach(ProcessHandle::destroyForcibly);
+        }
+        process.destroyForcibly();
     }
 
     /** On its own thread, because a process that stops reading would block the writer. */
