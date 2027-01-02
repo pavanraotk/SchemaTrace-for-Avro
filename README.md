@@ -24,10 +24,15 @@ tags. Other policies compare with the main branch. You can pick branches, tags o
 
 **It explains failures.** Each one names the field, who can no longer read what, and the line. Double-click it to go there.
 
-**It labels every change** as breaking, a semantic risk or harmless. A semantic risk is a change Avro accepts but that can alter what a
+**It labels every change** as breaking, a semantic risk, or compatible with no known semantic risk. A semantic risk is a change Avro accepts but that can alter what a
 value means. Here the policy passes, yet consumers on the old decimal scale would read 12.3400 as 1234.00:
 
 ![The policy passes with one semantic risk, a changed decimal scale](docs/images/semantic-risk.png)
+
+**It copes with large schemas.** Search by field path, or turn on **Group by Schema Structure** in the All Changes tab to see changes
+inside the records, arrays, maps and unions around them. Closed groups show what they contain.
+
+![Searching for currency: compatible with v4 and v3, but it breaks v2 and v1](docs/images/schema-structure.png)
 
 ## What it does not do
 
@@ -35,7 +40,8 @@ value means. Here the policy passes, yet consumers on the old decimal scale woul
   consumers use
 - Versions are found at the file's current path, so those from before a rename are not. If the clone is known to be missing history,
   the result is Unknown rather than a pass
-- "Harmless" is about reading the data. Code that uses the schema is not checked
+- "Compatible" is about reading the data. Code that uses the schema is not checked
+- Without a main or master branch, it uses the commit you have checked out, and says so
 - It never fetches, checks out or changes anything in Git, never edits your schemas, and sends nothing anywhere
 
 Verdicts come from the official Apache Avro library.

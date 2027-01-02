@@ -15,7 +15,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,18 +48,17 @@ final class Check {
     /**
      * @param sources what each version in the result was read from, in the same order
      * @param foundIn the main branch whose history and tags gave the versions, or null if the user picked them
+     * @param noMainBranch whether what is checked out was used because there is no main branch
      */
     record Outcome(Path file, String candidate, Optional<CompatibilityPolicy> saved, boolean policyFileUnclear,
-            HistoryResult result, List<Source> sources, List<String> references, @Nullable String foundIn) {}
+            HistoryResult result, List<Source> sources, List<String> references, @Nullable String foundIn,
+            boolean noMainBranch) {}
 
-    private static final int CACHED_TEXTS = 500;
+    /** In characters. Enough for hundreds of versions of a large schema. */
+    private static final int CACHED_TEXT = 16_000_000;
     /** Old versions by Git object name. That name is a hash of the content, so an entry can never be out of date. */
-    private static final Map<String, String> TEXTS = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
-            return size() > CACHED_TEXTS;
-        }
-    });
+    private static final Map<String, String> TEXTS = new LinkedHashMap<>(16, 0.75f, true);
+    private static int cached;
 
     private Check() {}
 
@@ -89,11 +89,9 @@ final class Check {
             History history = git == null ? null : git.history(request.file(), cancelled);
             if (history instanceof History.Listed listed) {
                 foundIn = listed.branch();
-                for (GitBaselineReader.Version version : listed.versions()) {
-                    if (cancelled.getAsBoolean()) {
-                        break;
-                    }
-                    compare.accept(version.label(), read(git, request.file(), version, cancelled));
+                List<Result> read = read(git, request.file(), listed.versions(), cancelled);
+                for (int i = 0; i < read.size() && !cancelled.getAsBoolean(); i++) {
+                    compare.accept(listed.versions().get(i).label(), read.get(i));
                 }
                 // A version that is known to be missing counts as one that could not be read, so this cannot pass.
                 for (Gap gap : listed.gaps()) {
@@ -114,21 +112,48 @@ final class Check {
                 compare.accept(reference, git == null ? null : git.read(request.file(), reference, cancelled));
             }
         }
+        boolean noMainBranch = GitBaselineReader.NO_MAIN_BRANCH.equals(foundIn) || !transitive && git != null
+                && request.single().isEmpty() && sources.stream().anyMatch(source -> source.commit() != null
+                        && source.reference().equals(GitBaselineReader.NO_MAIN_BRANCH));
         List<String> references = request.git() == null ? List.of() : request.git().references(request.file(), cancelled);
         return new Outcome(request.file(), request.text(), saved, policyText != null && saved.isEmpty(),
-                HistoryResult.evaluate(policy, compared), List.copyOf(sources), references, foundIn);
+                HistoryResult.evaluate(policy, compared), List.copyOf(sources), references, foundIn, noMainBranch);
     }
 
-    private static Result read(GitBaselineReader git, Path file, GitBaselineReader.Version version, BooleanSupplier cancelled) {
-        String known = TEXTS.get(version.blob());
-        if (known != null) {
-            return new Result.Found(version.label(), version.commit(), file.getFileName().toString(), known);
+    private static List<Result> read(
+            GitBaselineReader git, Path file, List<GitBaselineReader.Version> versions, BooleanSupplier cancelled) {
+        Map<String, Result> results = new HashMap<>();
+        synchronized (TEXTS) {
+            for (GitBaselineReader.Version version : versions) {
+                String known = TEXTS.get(version.blob());
+                if (known != null) {
+                    results.put(version.blob(),
+                            new Result.Found(version.label(), version.commit(), file.getFileName().toString(), known));
+                }
+            }
         }
-        Result read = git.read(file, version, cancelled);
-        if (read instanceof Result.Found found) {
-            TEXTS.put(version.blob(), found.text());
+        List<GitBaselineReader.Version> unread = versions.stream().filter(version -> !results.containsKey(version.blob())).toList();
+        List<Result> read = git.read(file, unread, cancelled);
+        for (int i = 0; i < unread.size(); i++) {
+            results.put(unread.get(i).blob(), read.get(i));
+            if (read.get(i) instanceof Result.Found found) {
+                remember(unread.get(i).blob(), found.text());
+            }
         }
-        return read;
+        return versions.stream().map(version -> results.get(version.blob())).toList();
+    }
+
+    private static void remember(String blob, String text) {
+        synchronized (TEXTS) {
+            if (TEXTS.putIfAbsent(blob, text) == null) {
+                cached += text.length();
+            }
+            Iterator<String> oldest = TEXTS.values().iterator();
+            while (cached > CACHED_TEXT) {
+                cached -= oldest.next().length();
+                oldest.remove();
+            }
+        }
     }
 
     /** Null if there is no such file. A file that cannot be read counts as unclear rather than absent. */

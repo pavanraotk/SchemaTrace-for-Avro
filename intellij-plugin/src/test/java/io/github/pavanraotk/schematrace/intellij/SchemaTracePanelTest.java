@@ -170,7 +170,7 @@ public class SchemaTracePanelTest extends BasePlatformTestCase {
         assertTrue(panel.lines().stream().anyMatch(line -> line.text().contains("Semantic risk at")));
     }
 
-    public void testListsEveryChangeAndMarksHarmlessOnes() throws Exception {
+    public void testListsEveryChangeAndMarksCompatibleOnes() throws Exception {
         panel.choosePolicy(CompatibilityPolicy.FORWARD);
         type(change("add-merchant-id").replace("{\"name\": \"paymentId\"", "{\"name\": \"note\", \"type\": \"string\", \"default\": \"\"},\n"
                 + "    {\"name\": \"paymentId\""));
@@ -178,19 +178,170 @@ public class SchemaTracePanelTest extends BasePlatformTestCase {
         assertEquals(PolicyResult.Verdict.PASS, verdict());
         List<String> changes = panel.changes().stream().map(Line::text).toList();
         assertEquals(changes.toString(), 2, changes.size());
-        assertTrue(changes.toString(), changes.get(0).startsWith("HEAD: Harmless. PaymentSettled.note: Field added with a default value."));
+        assertTrue(changes.toString(), changes.get(0).startsWith("HEAD: Compatible — no known semantic risk. PaymentSettled.note: Field added with a default value."));
         assertTrue(changes.toString(), changes.get(1).startsWith("HEAD: Breaks BACKWARD, which the policy does not require. "
                 + "PaymentSettled.merchantId: Field added without a default value."));
 
         type(change("remove-reference"));
         await();
         Line removed = panel.changes().getFirst();
-        assertTrue(removed.text(), removed.text().startsWith("HEAD: Harmless. PaymentSettled.reference: Field removed."));
+        assertTrue(removed.text(), removed.text().startsWith("HEAD: Compatible — no known semantic risk. PaymentSettled.reference: Field removed."));
         assertEquals("A removed field is only in the old version", Direction.FORWARD, removed.reader());
 
         panel.chooseBaseline("no-such-tag");
         await();
         assertTrue("An unread version must not look unchanged", panel.changes().getFirst().text().contains("Unknown."));
+    }
+
+    public void testSearchNarrowsTheLinesButNotTheVerdict() throws Exception {
+        type(change("remove-channel").replace("\"scale\": 2", "\"scale\": 4"));
+        panel.choosePolicy(CompatibilityPolicy.FORWARD);
+        panel.chooseBaseline("v4");
+        await();
+        assertEquals("All Changes (2)", panel.tabTitle(1));
+
+        panel.search().setText("AMOUNT");
+        assertEquals("All Changes (1 of 2)", panel.tabTitle(1));
+        assertEquals("Problems (1 of 2)", panel.tabTitle(0));
+        assertTrue(panel.changes().getFirst().text(), panel.changes().getFirst().text().contains("PaymentSettled.amount"));
+        assertEquals(PolicyResult.Verdict.FAIL, verdict());
+        assertTrue(panel.verdict(), panel.verdict().startsWith("FORWARD: FAIL"));
+
+        panel.search().setText("no such field");
+        assertEquals("All Changes (0 of 2)", panel.tabTitle(1));
+        panel.search().setText("");
+        assertEquals("All Changes (2)", panel.tabTitle(1));
+
+        panel.search().setText("channel");
+        panel.chooseBaseline("no-such-tag");
+        await();
+        assertTrue("A search must not hide that nothing was checked", panel.changes().getFirst().text().contains("Unknown."));
+    }
+
+    public void testGroupsChangesByStructureAndSummarisesClosedGroups() throws Exception {
+        type(change("remove-channel").replace("\"scale\": 2", "\"scale\": 4"));
+        panel.choosePolicy(CompatibilityPolicy.FORWARD_TRANSITIVE);
+        await();
+        panel.groupByStructure(true);
+        ChangeTree tree = panel.changeTree();
+        List<String> closed = rows(tree);
+        assertEquals(closed.toString(), 4, closed.size());
+        assertEquals("v4 (1 breaking · 1 semantic risk)", closed.getFirst());
+
+        panel.search().setText("channel");
+        assertTrue("A search opens closed groups: " + rows(tree), rows(tree).stream().anyMatch(row -> row.startsWith("channel: Breaks FORWARD")));
+        assertTrue(rows(tree).toString(), rows(tree).stream().noneMatch(row -> row.startsWith("amount")));
+        assertTrue("A summary counts what a search hides", rows(tree).contains("v4 (1 breaking · 1 semantic risk)"));
+        panel.search().setText("");
+        assertEquals("The groups return to how they were", closed, rows(tree));
+
+        tree.expandRow(0);
+        List<String> open = rows(tree);
+        assertTrue(open.toString(), open.stream().anyMatch(row -> row.startsWith("amount: Semantic risk")));
+        panel.refresh();
+        await();
+        assertEquals("A new check keeps open groups open", open, rows(tree));
+        tree.collapseAll();
+        assertEquals(4, tree.getRowCount());
+        tree.expandAll();
+        assertTrue(tree.getRowCount() > open.size());
+
+        Disposer.dispose(panel);
+        panel = open();
+        await();
+        assertEquals("The view is remembered", 4, panel.changeTree().getRowCount());
+        panel.groupByStructure(false);
+    }
+
+    public void testDoubleClickInTheStructureOpensTheOldVersion() throws Exception {
+        type(change("remove-channel"));
+        panel.choosePolicy(CompatibilityPolicy.FORWARD);
+        panel.chooseBaseline("v4");
+        await();
+        panel.groupByStructure(true);
+        ChangeTree tree = panel.changeTree();
+        tree.setSize(1000, 600);
+        int row = rows(tree).indexOf(rows(tree).stream().filter(each -> each.startsWith("channel: ")).findFirst().orElseThrow());
+        var bounds = tree.getRowBounds(row);
+        tree.dispatchEvent(new java.awt.event.MouseEvent(tree, java.awt.event.MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0,
+                bounds.x + 5, bounds.y + 5, 2, false, java.awt.event.MouseEvent.BUTTON1));
+        VirtualFile opened = FileDocumentManager.getInstance().getFile(
+                FileEditorManager.getInstance(getProject()).getSelectedTextEditor().getDocument());
+        try {
+            assertTrue(opened.getName(), opened.getName().contains("v4"));
+        } finally {
+            FileEditorManager.getInstance(getProject()).closeFile(opened);
+            panel.groupByStructure(false);
+        }
+    }
+
+    private static List<String> rows(ChangeTree tree) {
+        List<String> rows = new ArrayList<>();
+        for (int row = 0; row < tree.getRowCount(); row++) {
+            rows.add(tree.getPathForRow(row).getLastPathComponent().toString());
+        }
+        return rows;
+    }
+
+    public void testSaysWhenThereIsNoMainBranch() throws Exception {
+        new BaselineSettings(getProject()).setSingle("");
+        panel.choosePolicy(CompatibilityPolicy.FORWARD);
+        await();
+        assertFalse(panel.fallbackShown());
+
+        git("branch", "-m", "main", "trunk");
+        panel.refresh();
+        await();
+        assertEquals("HEAD", panel.outcome().sources().getFirst().reference());
+        assertTrue(panel.fallbackShown());
+        panel.choosePolicy(CompatibilityPolicy.FORWARD_TRANSITIVE);
+        await();
+        assertTrue(panel.fallbackShown());
+
+        panel.chooseVersions(List.of("v4"));
+        await();
+        assertFalse("The user's own choice needs no warning", panel.fallbackShown());
+        panel.choosePolicy(CompatibilityPolicy.FORWARD);
+        panel.chooseBaseline("HEAD");
+        await();
+        assertFalse(panel.fallbackShown());
+    }
+
+    public void testHundredsOfVersionsStayResponsive() throws Exception {
+        String text = Files.readString(repository.resolve(SCHEMA));
+        StringBuilder fields = new StringBuilder();
+        for (int i = 0; i < 40; i++) {
+            fields.append("{\"name\": \"extra").append(i).append("\", \"type\": \"string\", \"default\": \"\"},\n");
+        }
+        StringBuilder commits = new StringBuilder();
+        for (int i = 0; i < 300; i++) {
+            String version = text.replaceFirst("\\{", "{\"revision\": " + i + ",").replace("\r\n", "\n");
+            commits.append("commit refs/heads/main\ncommitter T <t@example.invalid> ").append(1_800_000_000L + i).append(" +0000\ndata 1\nx\n")
+                    .append(i == 0 ? "from refs/heads/main^0\n" : "").append("M 100644 inline ").append(SCHEMA).append("\ndata ")
+                    .append(version.getBytes(StandardCharsets.UTF_8).length).append('\n').append(version).append('\n');
+        }
+        Path input = Files.writeString(repository.resolve("import.txt"), commits);
+        Process process = new ProcessBuilder("git", "fast-import", "--quiet").directory(repository.toFile())
+                .redirectInput(input.toFile()).redirectErrorStream(true).start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertEquals(output, 0, process.waitFor());
+
+        type(text.replaceFirst("\"fields\": \\[", java.util.regex.Matcher.quoteReplacement("\"fields\": [" + fields)));
+        panel.groupByStructure(true);
+        panel.choosePolicy(CompatibilityPolicy.FORWARD_TRANSITIVE);
+        await();
+        assertEquals(304, panel.outcome().sources().size());
+        assertEquals(PolicyResult.Verdict.PASS, verdict());
+        assertTrue(panel.tabTitle(1), panel.changes().size() == 501 && panel.changes().getLast().text().contains("more are not shown"));
+
+        long start = System.nanoTime();
+        panel.groupByStructure(false);
+        long flat = System.nanoTime();
+        panel.groupByStructure(true);
+        long tree = System.nanoTime();
+        System.out.println("TIMING flat ms " + (flat - start) / 1_000_000 + ", structure ms " + (tree - flat) / 1_000_000
+                + ", lines " + panel.tabTitle(1));
+        panel.groupByStructure(false);
     }
 
     public void testSaysWhenNothingHasChanged() throws Exception {
@@ -232,6 +383,30 @@ public class SchemaTracePanelTest extends BasePlatformTestCase {
         VfsUtil.markDirtyAndRefresh(false, true, true, folder);
         PlatformTestUtil.waitWithEventsDispatching("The commit was not noticed",
                 () -> panel.outcome() != null && verdict() == PolicyResult.Verdict.PASS, 20);
+    }
+
+    public void testTakesTheVerdictDownWhileAReferenceMayHaveMoved() throws Exception {
+        type(change("remove-channel"));
+        FileDocumentManager.getInstance().saveAllDocuments();
+        panel.choosePolicy(CompatibilityPolicy.FORWARD);
+        await();
+        assertEquals(PolicyResult.Verdict.FAIL, verdict());
+        panel.table().setRowSelectionInterval(0, 0);
+
+        panel.recheck();
+        assertNull("The old verdict must not count as current", panel.outcome());
+        assertEquals("Rechecking…", panel.verdict());
+        // Moves while that check is running, which must not be missed.
+        git("commit", "--quiet", "-am", "Remove the channel");
+        panel.recheck();
+        await();
+        assertEquals(PolicyResult.Verdict.PASS, verdict());
+
+        panel.table().setRowSelectionInterval(0, 0);
+        panel.recheck();
+        await();
+        assertTrue(panel.verdict(), panel.verdict().startsWith("FORWARD: PASS"));
+        assertEquals("An unchanged result keeps the selection", 0, panel.table().getSelectedRow());
     }
 
     public void testWritesThePolicyOnlyWhenAsked() throws Exception {

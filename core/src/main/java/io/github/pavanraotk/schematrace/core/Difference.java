@@ -1,5 +1,6 @@
 package io.github.pavanraotk.schematrace.core;
 
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -8,9 +9,25 @@ import java.util.Set;
  * @param breaks the directions the Avro engine says this change breaks
  * @param inBaseline whether {@code path} and {@code position} refer to the baseline, as for a removed field
  * @param position null if there is no exact line
+ * @param place the same place as {@code path}, one step for each level of the schema, and also naming the type in a union
  */
 public record Difference(Kind kind, Effect effect, Set<Direction> breaks, String path, String description,
-        boolean inBaseline, SourcePosition position) {
+        boolean inBaseline, SourcePosition position, List<Step> place) {
+
+    /** @param previousName what the baseline calls it, or null if the name is the same or there is only one */
+    public record Step(Level level, String name, String previousName) {}
+
+    public enum Level {
+        /** The schema's outermost type. */
+        ROOT,
+        FIELD,
+        /** The items of an array. */
+        ITEMS,
+        /** The values of a map. */
+        VALUES,
+        /** One type of a union that allows several besides null. */
+        BRANCH
+    }
 
     public enum Kind {
         FIELD_ADDED,

@@ -246,7 +246,7 @@ class GitBaselineReaderTest {
         assertEquals(java.util.Set.of(), found.gaps());
         assertEquals(List.of("v1", "same-schema-as-second"), labels());
         for (var version : found.versions()) {
-            Found read = assertInstanceOf(Found.class, reader.read(schema, version, () -> false));
+            Found read = assertInstanceOf(Found.class, reader.read(schema, List.of(version), () -> false).getFirst());
             assertEquals(textAt(version.label()), read.text());
             assertEquals(git(repository, "rev-parse", version.label() + "^{commit}"), version.commit());
         }
@@ -274,6 +274,33 @@ class GitBaselineReaderTest {
         commit("hotfix");
         git(repository, "tag", "v1.0.1");
         assertEquals(List.of(merge, second, "v1", "v1.0.1"), labels());
+    }
+
+    @Test
+    void readsManyVersionsInOrderAndReportsTheOnesItCannotRead() throws Exception {
+        List<String> texts = new ArrayList<>(List.of(V2, V1));
+        for (int i = 0; i < 40; i++) {
+            // Line breaks, other scripts and text that looks like Git's own output must not confuse the reader.
+            String text = V2.replace("currency", "field" + i) + "\n// é 漢 " + i + " blob 12\n" + "\n".repeat(i % 3);
+            texts.addFirst(text);
+            Files.writeString(schema, text);
+            commit("version " + i);
+        }
+        var listed = assertInstanceOf(GitBaselineReader.History.Listed.class, reader.history(schema, () -> false));
+        assertEquals(texts, reader.read(schema, listed.versions(), () -> false).stream().map(each -> ((Found) each).text()).toList());
+
+        var gone = new GitBaselineReader.Version("gone", "0".repeat(40), "1".repeat(40), 10);
+        var large = new GitBaselineReader.Version("large", "0".repeat(40), "1".repeat(40), GitBaselineReader.MAX_BYTES + 1L);
+        var first = listed.versions().getFirst();
+        List<GitBaselineReader.Result> read = reader.read(schema, List.of(first, gone, first, large, first), () -> false);
+        assertEquals(new NotFound(Failure.UNREADABLE), read.get(1));
+        assertEquals(new NotFound(Failure.TOO_LARGE), read.get(3));
+        for (int i : List.of(0, 2, 4)) {
+            assertEquals(texts.getFirst(), assertInstanceOf(Found.class, read.get(i)).text());
+        }
+        assertEquals(List.of(new NotFound(Failure.CANCELLED), new NotFound(Failure.CANCELLED)),
+                reader.read(schema, listed.versions().subList(0, 2), () -> true));
+        assertEquals(List.of(), reader.read(schema, List.of(), () -> false));
     }
 
     @Test

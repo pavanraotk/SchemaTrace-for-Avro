@@ -60,6 +60,8 @@ data engineers using Avro.
 | ST-010 | Policy-aware explanations **[A01]** | P0 |
 | ST-011 | Developer editing workflow **[A01]** | P0 |
 | ST-012 | Historical and transitive compatibility **[A01]** | P0 **[D2]** |
+| ST-013 | Search and schema structure **[A02]** | 0.1.1 |
+| ST-014 | Analysis transparency **[A02]** | 0.1.1 |
 
 **[D2] P0 scope of 0.1.0:** all seven policies; comparison with Git branches, tags and commits; several selected references at once;
 policy verdict; version-by-version matrix; field-level explanations; source navigation; semantic risk warnings; shared policy file;
@@ -110,8 +112,9 @@ by a type it refers to.
 
 - **Breaks BACKWARD and/or FORWARD**, saying so when the policy does not require that direction
 - **Semantic risk**: Avro accepts it, but a value can be read with a different meaning
-- **Harmless**: Avro accepts it both ways and no known risk applies. It says nothing about consumer code
-- **Effect unknown**: the engine could not answer. Never shown as harmless
+- **Compatible — no known semantic risk** (called "Harmless" in 0.1.0): Avro accepts it both ways and no known risk applies. It
+  says nothing about consumer code
+- **Effect unknown**: the engine could not answer. Never shown as compatible
 
 Changes to documentation and custom properties are not listed.
 
@@ -193,6 +196,25 @@ Other policies compare with the main branch unless the user picks another refere
 - Any known incompatibility means FAIL. With none found but a required baseline unreadable, the aggregate is UNKNOWN
 
 - **[D2]** A PASS names the versions checked and never implies that production consumers are safe. No versions found is UNKNOWN
+
+### ST-013 Search and schema structure [A02]
+
+- Search problems and changes by field path, ignoring case. A renamed field is also found by its old name
+- A search narrows the lines only. The verdict, the version table and group summaries always cover everything, and a version that
+  could not be read is never hidden
+- All Changes can be shown flat (the default) or grouped by version and then by the schema's records, arrays, maps and unions. The
+  choice is remembered for the project
+- Only places with a change are shown, so a recursive type cannot expand without end. A type used in several places is listed once,
+  where it first appears, as the tab's tooltip says
+- Closed groups count the breaks, risks, unknowns and compatible changes inside them. A group is never marked as safe
+
+### ST-014 Analysis transparency [A02]
+
+- A permanent notice says that Schema Registry history, the versions consumers run and application code are not checked
+- When a Git reference may have moved, the verdict is taken down until it has been checked again
+- Without a main or master branch, the checked-out commit is used and a warning explains what that means
+- Up to 500 versions are checked. More than that is Unknown unless one of them fails
+- The window separates Avro's own answers from SchemaTrace's extra risk checks
 
 ## 5. Interface
 
@@ -340,3 +362,6 @@ Added afterwards on the same day **[D3]**: the full list of schema differences (
 
 Changed on 2 January 2027 **[D4]**: SchemaTrace finds a schema's versions in Git itself, replacing the explicit selection in decision 2.
 Manual selection remains. Developer interviews no longer come before the release.
+
+**[A02]**, 2 January 2027: search, schema structure and transparency (ST-013 and ST-014), from user feedback shared with the
+ConfigTrace plugins and a code review. For 0.1.1.

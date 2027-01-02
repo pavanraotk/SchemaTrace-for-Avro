@@ -11,7 +11,8 @@
       <li><b>Finds the versions for you:</b> transitive policies check every version of the schema on your main branch and in local
           Git tags. You can pick branches, tags or commits instead. Nothing is checked out or downloaded.</li>
       <li><b>Explained:</b> which field breaks which readers, with a link to the line.</li>
-      <li><b>Every change labelled</b> as breaking, a semantic risk or harmless to the data.</li>
+      <li><b>Every change labelled</b> as breaking, a semantic risk, or compatible with no known semantic risk.</li>
+      <li><b>Made for large schemas:</b> search by field path, or group changes by the structure of the schema.</li>
       <li><b>Risks Avro accepts:</b> changes such as a different decimal scale get a warning even when the policy passes.</li>
       <li><b>Updates as you edit</b>, including changes you have not saved.</li>
     </ul>
@@ -22,6 +23,15 @@
     ]]></description>
 
     <change-notes><![CDATA[
+    <p><b>0.1.1</b></p>
+    <ul>
+      <li>Search problems and changes by field path.</li>
+      <li>Group changes by the schema's own structure. Closed groups show what they contain.</li>
+      <li>The verdict is taken down while it is rechecked after a commit, a new tag or a branch switch.</li>
+      <li>A warning when there is no main branch and the checked-out commit is used instead.</li>
+      <li>Long histories are read much faster, and up to 500 versions are checked instead of 200.</li>
+      <li>"Harmless" is now "Compatible — no known semantic risk". What a result covers is always shown.</li>
+    </ul>
     <p><b>0.1.0</b></p>
     <ul>
       <li>First release: check an Avro schema change against your team's compatibility policy and its Git history.</li>
